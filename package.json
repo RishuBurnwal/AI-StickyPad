@@ -1,15 +1,19 @@
 {
   "name": "ai-stickypad",
   "version": "1.0.0",
-  "description": "AI-StickyPad — always-on-top desktop sticky notes with AI rewrite, vision, hotkeys, click-through and timers",
+  "description": "AI-StickyPad \u2014 always-on-top desktop sticky notes with AI rewrite, vision, hotkeys, click-through and timers",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win portable",
+    "test": "playwright test",
+    "test:e2e": "playwright test --project=electron"
   },
   "author": "RishuBurnwal",
   "license": "MIT",
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
+    "@playwright/test": "^1.64.1",
     "electron": "^33.2.0",
     "electron-builder": "^26.15.3"
   },

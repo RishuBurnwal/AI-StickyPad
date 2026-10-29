@@ -22,6 +22,8 @@ stt/models/*
 __pycache__/
 *.pyc
 
+playwright-report/
+test-results/
 graphify-out/
 memory/
 .ohmyagent/
