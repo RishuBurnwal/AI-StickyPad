@@ -60,7 +60,7 @@ if str(STT_ROOT) not in sys.path:
 from utils.chunking import Chunker  # noqa: E402
 from utils.grammar_fix import fix_text  # noqa: E402
 from utils.preprocessing import (  # noqa: E402
-    SAMPLE_RATE, VAD_FRAME, SileroVAD, denoise,
+    SAMPLE_RATE, VAD_FRAME, SileroVAD, denoise, fit_vad_frames,
 )
 
 MODELS_DIR = Path(os.environ.get("STT_MODELS_DIR") or (STT_ROOT / "models"))
@@ -69,10 +69,10 @@ MODELS_DIR = Path(os.environ.get("STT_MODELS_DIR") or (STT_ROOT / "models"))
 # melting the CPU; 0.24 s of pre-roll survives the VAD's reaction time so
 # the first word is not clipped; utterances cap at 20 s because whisper's
 # own window is 30 s and a pause is a better commit point long before that.
-PARTIAL_EVERY_S = 0.8
+PARTIAL_EVERY_S = 0.28
 PREROLL_S = 0.24
 MAX_UTTERANCE_S = 20.0
-MIN_PARTIAL_S = 0.5
+MIN_PARTIAL_S = 0.28
 
 # Biasing the first pass towards Devanagari keeps Hindi words Hindi while
 # English words in the same sentence stay Latin — the code-switching case.
@@ -84,10 +84,9 @@ LANGUAGE_HINTS = {
     "hi": "यह हिंदी और English मिली-जुली बातचीत है।",
 }
 MODELS = ("tiny", "base", "small")
-# small is the default because base garbles Devanagari Hindi (measured:
-# base → "ये अक अप्लान स्वीच…"-quality output or silent translation to
-# English; small → near-verbatim Devanagari). STT_MODEL overrides.
-DEFAULT_MODEL = "small"
+# Live typing uses tiny (INT8 ~80MB) so words appear while you speak.
+# STT_MODEL=small still available for higher Hindi quality (slower).
+DEFAULT_MODEL = "tiny"
 
 
 def log(*args: object) -> None:
@@ -163,8 +162,10 @@ class Transcriber:
             audio,
             language=None if language == "auto" else language,
             beam_size=1,
+            best_of=1,
             condition_on_previous_text=False,
-            vad_filter=False,  # our own Silero pass already ran
+            vad_filter=False,
+            without_timestamps=True,
             initial_prompt=LANGUAGE_HINTS.get(language),
         )
         text = "".join(s.text for s in segments).strip()
@@ -223,10 +224,11 @@ class Dictation:
     re-transcribes the whole utterance for the best text.
     """
 
-    def __init__(self, emit, language: str = "hi", model: str = DEFAULT_MODEL) -> None:
+    def __init__(self, emit, language: str = "hi", model: str = DEFAULT_MODEL,
+                 transcriber: "Transcriber | None" = None) -> None:
         self.emit = emit
         self.language = language
-        self.transcriber = Transcriber(model)
+        self.transcriber = transcriber or Transcriber(model)
         self.vad = SileroVAD()
         self.speaking = False
         self.ai_speaking = False
@@ -244,23 +246,21 @@ class Dictation:
         if frame is None or frame.size == 0:
             self._frames_since_data += 1
             return
-        frame = np.ascontiguousarray(frame.astype(np.float32, copy=False))
         self._frames_since_data = 0
-        for ev in self.vad.push(frame):
-            if ev["type"] == "start":
-                self._on_speech_start()
-            elif ev["type"] == "end":
-                self._on_speech_end()
-        if self.speaking:
-            self._buf = np.concatenate([self._buf, frame.astype(np.float32, copy=False)])
-            self._maybe_partial()
-            if self._buf.size >= MAX_UTTERANCE_S * SAMPLE_RATE:
-                # Hard cap: commit what we have, keep listening.
-                self._commit(restart=True)
-        else:
-            # Keep a small tail before speech so the onset survives VAD latency.
-            keep = int(PREROLL_S * SAMPLE_RATE)
-            self._preroll = np.concatenate([self._preroll, frame.astype(np.float32, copy=False)])[-keep:]
+        for frame in fit_vad_frames(frame):
+            for ev in self.vad.push(frame):
+                if ev["type"] == "start":
+                    self._on_speech_start()
+                elif ev["type"] == "end":
+                    self._on_speech_end()
+            if self.speaking:
+                self._buf = np.concatenate([self._buf, frame])
+                self._maybe_partial()
+                if self._buf.size >= MAX_UTTERANCE_S * SAMPLE_RATE:
+                    self._commit(restart=True)
+            else:
+                keep = int(PREROLL_S * SAMPLE_RATE)
+                self._preroll = np.concatenate([self._preroll, frame])[-keep:]
 
     def _on_speech_start(self) -> None:
         self.speaking = True
@@ -283,38 +283,51 @@ class Dictation:
         return np.concatenate([pre, self._buf])
 
     def _maybe_partial(self) -> None:
+        if getattr(self, "_partial_busy", False):
+            return
         if self._buf.size < MIN_PARTIAL_S * SAMPLE_RATE:
             return
-        # Two gates: enough wall time AND enough new audio. Without the audio
-        # gate, a machine slower than the cadence would re-transcribe the same
-        # buffer back-to-back (measured: 105 partials for a 4 s utterance).
-        if self._buf.size - self._last_partial_samples < int(0.4 * SAMPLE_RATE):
+        if self._buf.size - self._last_partial_samples < int(0.25 * SAMPLE_RATE):
             return
         now = time.perf_counter()
         if now - self._last_partial_t < PARTIAL_EVERY_S:
             return
         self._last_partial_t = now
         self._last_partial_samples = self._buf.size
+        audio = self._utterance()
+        tail = int(1.6 * SAMPLE_RATE)
+        if audio.size > tail:
+            audio = audio[-tail:]
+        self._partial_busy = True
+        threading.Thread(target=self._partial_job, args=(audio,), daemon=True, name="stt-partial").start()
+
+    def _partial_job(self, audio) -> None:
         try:
-            text = self.transcriber.transcribe(denoise(self._utterance()), self.language)
-        except Exception as err:  # a failed partial must never kill the stream
+            text = self.transcriber.transcribe(denoise(audio), self.language)
+            text = suppress_prompt_echo(fix_text(text, self.language), self.language)
+            if text and text != self._last_partial_text:
+                self._last_partial_text = text
+                self.emit({
+                    "type": "partial", "text": text,
+                    "ms": round(self.transcriber.last_ms, 1),
+                })
+        except Exception as err:
             log("partial failed:", err)
-            return
-        text = fix_text(text, self.language)
-        text = suppress_prompt_echo(text, self.language)
-        if text and text != self._last_partial_text:
-            self._last_partial_text = text
-            self.emit({
-                "type": "partial", "text": text,
-                "ms": round(self.transcriber.last_ms, 1),
-            })
+        finally:
+            self._partial_busy = False
 
     def _commit(self, restart: bool) -> None:
         audio_ms = self._utterance().size * 1000.0 / SAMPLE_RATE
-        text = ""
-        if self._buf.size >= 0.32 * SAMPLE_RATE:  # ignore clicks shorter than a word
+        # Instant commit: last live partial already has the words. Re-running
+        # the full buffer on the audio thread made typing feel minutes late.
+        text = self._last_partial_text
+        if not text and self._buf.size >= 0.32 * SAMPLE_RATE:
             try:
-                text = self.transcriber.transcribe(denoise(self._utterance()), self.language)
+                audio = self._utterance()
+                tail = int(1.6 * SAMPLE_RATE)
+                if audio.size > tail:
+                    audio = audio[-tail:]
+                text = self.transcriber.transcribe(denoise(audio), self.language)
             except Exception as err:
                 log("final failed:", err)
             text = suppress_prompt_echo(fix_text(text, self.language), self.language)
@@ -358,39 +371,63 @@ class MicStream:
         import queue
         import threading
 
-        import sounddevice as sd
-
         self._queue = queue.Queue()
-        try:
-            self._stream = sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="float32",
-                blocksize=VAD_FRAME,
-                callback=self._callback,
-            )
-            self._stream.start()
-        except Exception as err:
-            raise RuntimeError(
-                f"Could not open the microphone: {err}. "
-                "Check that a default input device exists (Settings → Sound)."
-            ) from err
-
         self._running = True
+        self._level_n = 0
+        self._level_peak = 0.0
+        ready = threading.Event()
+        start_err: list = []
 
         def worker() -> None:
-            import numpy as _np  # local alias keeps the hot loop tight
+            import numpy as _np
+            import sounddevice as sd
 
+            try:
+                self._stream = sd.InputStream(
+                    samplerate=SAMPLE_RATE,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=VAD_FRAME,
+                    callback=self._callback,
+                )
+                self._stream.start()
+            except Exception as err:
+                start_err.append(err)
+                ready.set()
+                return
+            ready.set()
             while self._running:
                 try:
                     frame = self._queue.get(timeout=0.25)
                 except queue.Empty:
                     self.on_frame(None)
                     continue
-                self.on_frame(_np.asarray(frame, dtype=_np.float32))
+                arr = _np.asarray(frame, dtype=_np.float32)
+                self.on_frame(arr)
+                peak = float(_np.sqrt(_np.mean(_np.square(arr)))) if arr.size else 0.0
+                self._level_peak = max(self._level_peak, peak)
+                self._level_n += 1
+                if self._level_n >= 32:
+                    live = "audio" if self._level_peak > 0.008 else "silence"
+                    self.emit({"type": "status", "message": f"{live} {self._level_peak:.3f} · faster-whisper"})
+                    self._level_n = 0
+                    self._level_peak = 0.0
 
         self._thread = threading.Thread(target=worker, name="stt-mic", daemon=True)
         self._thread.start()
+        if not ready.wait(8.0):
+            self._running = False
+            raise RuntimeError(
+                "Could not open the microphone in time. "
+                "Check that a default input device exists (Settings → Sound)."
+            )
+        if start_err:
+            self._running = False
+            err = start_err[0]
+            raise RuntimeError(
+                f"Could not open the microphone: {err}. "
+                "Check that a default input device exists (Settings → Sound)."
+            ) from err
 
     def _callback(self, indata, frames, time_info, status) -> None:
         if status:
@@ -449,12 +486,19 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
     # but it must NOT block the stdin loop: while loading, a killed host
     # (crash, task-kill) would otherwise leave this process running for
     # minutes as an orphan. Load in a thread; watch stdin here.
-    emit({"type": "status", "message": "loading model (first run may download)…"})
+    have_local = Transcriber._downloaded(model)
+    if have_local:
+        emit({"type": "status", "message": "loading model…"})
+    else:
+        emit({"type": "status", "message": "downloading model (first run)…"})
     load_result = {"error": None}
+    warm = Transcriber(model)
+    import queue
+    cmd_q: "queue.Queue[str | None]" = queue.Queue()
 
     def _load() -> None:
         try:
-            Transcriber(model).load()
+            warm.load()
         except Exception as err:
             load_result["error"] = err
 
@@ -462,10 +506,14 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
     host_gone = threading.Event()
 
     def _stdin_watch() -> None:
-        for _line in sys.stdin:
-            # commands during load are not actionable; just consume them
-            pass
-        host_gone.set()
+        # ONE reader. Queue commands during load instead of dropping them
+        # (a dropped "start" left the UI on listening with no microphone).
+        try:
+            for line in sys.stdin:
+                cmd_q.put(line)
+        finally:
+            host_gone.set()
+            cmd_q.put(None)
 
     threading.Thread(target=_stdin_watch, name="stt-stdin", daemon=True).start()
 
@@ -484,7 +532,10 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
         return 2
     emit({"type": "ready", "model": model, "device": "cpu"})
 
-    for line in sys.stdin:
+    while True:
+        line = cmd_q.get()
+        if line is None:
+            break
         line = line.strip()
         if not line:
             continue
@@ -510,7 +561,8 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
                     if not isinstance(channels, list) or not channels:
                         channels = ["mic", "sys"]
                     channels = [c for c in channels if c in ("mic", "sys")] or ["mic", "sys"]
-                    call = CallSession(emit, language=language, model=model, channels=channels)
+                    call = CallSession(emit, language=language, model=model, channels=channels,
+                                       transcriber=warm)
                     call.start()
                 except Exception as err:
                     call = None
@@ -518,7 +570,7 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
                           "message": f"Call mode could not start: {err}"})
                     continue
             else:
-                dictation = Dictation(emit, language=language, model=model)
+                dictation = Dictation(emit, language=language, model=model, transcriber=warm)
                 dictation.ai_speaking = ai_speaking_state.get("on", False)
                 try:
                     mic = MicStream(dictation.on_frame, emit)
@@ -528,7 +580,7 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
                     dictation = None
                     emit({"type": "error", "kind": "no-mic", "message": str(err)})
                     continue
-            emit({"type": "status", "message": f"listening ({language})"})
+            emit({"type": "status", "message": f"listening ({language}, faster-whisper {model})"})
 
         elif mtype == "stop":
             stop_dictation(True)

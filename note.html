@@ -65,7 +65,13 @@
     place-items: center;
   }
   header button:hover { background: rgba(0, 0, 0, .12); color: rgba(0, 0, 0, .85); }
-  header button.on { color: #1c60c8; background: rgba(28, 96, 200, .16); }
+  header button.on,
+  header button.press,
+  header button:active:not(:disabled) {
+    color: #1c60c8;
+    background: rgba(28, 96, 200, .28);
+    box-shadow: inset 0 0 0 1px rgba(28, 96, 200, .45);
+  }
   header button.danger { color: #fff; background: #d0342c; }
   /* Drag handle: topmost-right icon — drag it to move the note.
      app-region is NOT inherited, so the drag must be set here explicitly. */
@@ -744,7 +750,8 @@
     tpl.content.querySelectorAll('*').forEach((el) => {
       [...el.attributes].forEach((attr) => {
         const name = attr.name.toLowerCase();
-        if (name.startsWith('on')) el.removeAttribute(attr.name);
+        if (name.startsWith('on') || name === 'srcdoc' || name === 'xlink:href') el.removeAttribute(attr.name);
+        if ((name === 'href' || name === 'src' || name === 'action') && /^\s*javascript:/i.test(attr.value)) el.removeAttribute(attr.name);
         if (name === 'src' && !/^(file|data):/i.test(attr.value)) el.removeAttribute(attr.name);
         if (name === 'href') el.removeAttribute(attr.name);
       });
@@ -864,7 +871,7 @@
 
   function applyAiResult(newHtml, label) {
     pushUndo(text.innerHTML);
-    text.innerHTML = newHtml;
+    text.innerHTML = sanitize(newHtml);
     lastHtml = newHtml;
     saveBody();
     updateUndoButtons();
@@ -874,7 +881,7 @@
   $('undo').onclick = () => {
     if (!undoStack.length || aiBusy) return;
     redoStack.push(text.innerHTML);
-    text.innerHTML = undoStack.pop();
+    text.innerHTML = sanitize(undoStack.pop());
     lastHtml = text.innerHTML;
     saveBody();
     updateUndoButtons();
@@ -883,7 +890,7 @@
   $('redo').onclick = () => {
     if (!redoStack.length || aiBusy) return;
     undoStack.push(text.innerHTML);
-    text.innerHTML = redoStack.pop();
+    text.innerHTML = sanitize(redoStack.pop());
     lastHtml = text.innerHTML;
     saveBody();
     updateUndoButtons();
@@ -901,6 +908,7 @@
     closePops();
     if (visible) return;
     pop.hidden = false;
+    syncHeaderToggles();
     aiStatus('');
     // Keep an unsent draft visible so a mis-click outside does not lose the text.
     $('ai-custom-box').hidden = !$('ai-custom-text').value;
@@ -935,7 +943,7 @@
           sub.className = 'sub';
           sub.textContent = p.prompt.slice(0, 60) + (p.prompt.length > 60 ? '…' : '');
           b.append(t, sub);
-          b.onclick = () => { $('ai-pop').hidden = true; runAi(p.prompt, p.title); };
+          b.onclick = () => { $('ai-pop').hidden = true; syncHeaderToggles(); runAi(p.prompt, p.title); };
           list.appendChild(b);
         }
       }
@@ -943,7 +951,7 @@
   }
 
   $('ai').onclick = openAiPicker;
-  $('ai-pop-close').onclick = (e) => { e.stopPropagation(); $('ai-pop').hidden = true; };
+  $('ai-pop-close').onclick = (e) => { e.stopPropagation(); $('ai-pop').hidden = true; syncHeaderToggles(); };
 
   $('ai-custom').onclick = (e) => {
     e.stopPropagation();
@@ -1044,7 +1052,12 @@
     if (!on) {
       sttText.textContent = '';
       sttDot.classList.remove('speech');
+    } else if (starting) {
+      /* keep engine progress; do not invent first-run download text */
+    } else if (/loading model|download/i.test(sttText.textContent || '')) {
+      sttText.textContent = 'listening…';
     }
+    if (typeof syncHeaderToggles === 'function') syncHeaderToggles();
   }
 
   $('mic').onclick = () => {
@@ -1068,15 +1081,26 @@
     if (s && s.message && !sttLive.hidden) sttText.textContent = s.message;
   });
 
+  let sttDraft = null;
   window.api.on('stt:partial', (p) => {
     if (sttLive.hidden) return;
     const who = p && p.speaker ? `${p.speaker.label}: ` : '';
-    sttText.textContent = who + ((p && p.text) || '');
+    const spoken = ((p && p.text) || '');
+    sttText.textContent = who + spoken;
+    if (!spoken.trim()) return;
+    if (!sttDraft || !sttDraft.isConnected) {
+      sttDraft = document.createElement('div');
+      sttDraft.dataset.sttDraft = '1';
+      sttDraft.style.opacity = '0.55';
+      text.appendChild(sttDraft);
+    }
+    sttDraft.textContent = (who + spoken).trim();
   });
 
   window.api.on('stt:final', (p) => {
     const spoken = ((p && p.text) || '').trim();
     sttText.textContent = '';
+    if (sttDraft) { sttDraft.remove(); sttDraft = null; }
     if (!spoken) return;
     pushUndo(text.innerHTML);
     const div = document.createElement('div');
@@ -1147,14 +1171,28 @@
 
   // ---- popovers ------------------------------------------------------------
   const pops = [$('palette'), $('formatPop')];
+  function syncHeaderToggles() {
+    $('format').classList.toggle('on', $('formatPop').classList.contains('open'));
+    $('colors').classList.toggle('on', $('palette').classList.contains('open'));
+    $('ai').classList.toggle('on', !$('ai-pop').hidden);
+    try { $('bold').classList.toggle('on', document.queryCommandState('bold')); } catch (e) { /* ignore */ }
+    $('format').setAttribute('aria-pressed', $('format').classList.contains('on') ? 'true' : 'false');
+    $('colors').setAttribute('aria-pressed', $('colors').classList.contains('on') ? 'true' : 'false');
+    $('ai').setAttribute('aria-pressed', $('ai').classList.contains('on') ? 'true' : 'false');
+    $('pin').setAttribute('aria-pressed', $('pin').classList.contains('on') ? 'true' : 'false');
+    $('timer').setAttribute('aria-pressed', $('timer').classList.contains('on') ? 'true' : 'false');
+    $('mic').setAttribute('aria-pressed', $('mic').classList.contains('on') || $('mic').classList.contains('starting') ? 'true' : 'false');
+  }
   const closePops = () => {
     pops.forEach((p) => p.classList.remove('open'));
     $('ai-pop').hidden = true;
+    syncHeaderToggles();
   };
   const togglePop = (pop) => {
     const wasOpen = pop.classList.contains('open');
     closePops();
     if (!wasOpen) pop.classList.add('open');
+    syncHeaderToggles();
   };
   $('colors').onclick = () => togglePop($('palette'));
   $('format').onmousedown = (e) => e.preventDefault();
@@ -1224,6 +1262,17 @@
   });
 
   // ---- header buttons ------------------------------------------------------
+  document.querySelectorAll('header button').forEach((btn) => {
+    btn.addEventListener('pointerdown', () => btn.classList.add('press'));
+    const off = () => btn.classList.remove('press');
+    btn.addEventListener('pointerup', off);
+    btn.addEventListener('pointercancel', off);
+    btn.addEventListener('pointerleave', off);
+  });
+  document.addEventListener('selectionchange', () => {
+    try { $('bold').classList.toggle('on', document.queryCommandState('bold')); } catch (e) { /* ignore */ }
+  });
+
   $('add').onclick = () => window.api.send('note:new');
 
   $('pin').onclick = () => {

@@ -191,6 +191,17 @@
   #status.err { color: #ff8a8a; }
 
   /* ---- settings ------------------------------------------------------------ */
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 12px;
+    color: #dfe3e8;
+    cursor: pointer;
+    line-height: 1.35;
+  }
+  .check input { width: 15px; height: 15px; accent-color: #f2c14e; flex: none; }
   .card {
     border: 1px solid rgba(255, 255, 255, .08);
     border-radius: 9px;
@@ -314,6 +325,37 @@
         <input id="c-model" type="text" placeholder="my-model" />
       </div>
       <button id="c-save" class="btn">Save custom model</button>
+    </div>
+
+    <div class="card">
+      <h3>Agent fallback</h3>
+      <p class="hint">
+        If the chosen API fails (rate limit, quota, provider down), the app can move on
+        automatically. Turn both off to stop at the exact error instead.
+      </p>
+      <label class="check">
+        <input id="s-auto-fallback" type="checkbox" />
+        Auto-switch to the next API provider when one fails
+      </label>
+      <label class="check">
+        <input id="s-offline-fallback" type="checkbox" />
+        After every API fails, still write an offline draft
+      </label>
+      <div id="status-fallback" style="margin-top:6px; font-size:11px"></div>
+    </div>
+
+    <div class="card">
+      <h3>System instructions</h3>
+      <p class="hint">
+        Appended after the built-in rules on every AI request. Change tone, format or
+        language here. Leave empty to use the built-in defaults.
+      </p>
+      <div class="field">
+        <label for="sys-text">Custom system prompt</label>
+        <textarea id="sys-text" maxlength="8000" placeholder="e.g. Always answer in Hinglish. Keep replies under 120 words." style="min-height:90px"></textarea>
+      </div>
+      <button id="sys-save" class="btn">Save system prompt</button>
+      <div id="status-sys" style="margin-top:6px; font-size:11px"></div>
     </div>
 
     <div class="card">
@@ -714,6 +756,9 @@
     $('custom-card').style.display = settings.provider === 'custom' ? '' : 'none';
     $('c-base').value = (settings.custom && settings.custom.baseUrl) || '';
     $('c-model').value = (settings.custom && settings.custom.model) || '';
+    $('s-auto-fallback').checked = settings.autoFallback !== false;
+    $('s-offline-fallback').checked = settings.offlineFallback !== false;
+    $('sys-text').value = settings.systemPrompt || '';
     try {
       const soul = await window.api.invoke('ai:soul:get');
       $('soul-text').value = (soul && soul.text) || '';
@@ -781,6 +826,28 @@
     const custom = { baseUrl: $('c-base').value.trim(), model: $('c-model').value.trim() };
     window.api.send('ai:settings:set', { custom });
     setStatus('model-status', 'Custom model saved.', 'ok');
+  };
+
+  $('s-auto-fallback').onchange = () => {
+    window.api.send('ai:settings:set', { autoFallback: $('s-auto-fallback').checked });
+    $('status-fallback').textContent = $('s-auto-fallback').checked
+      ? 'On — will try the next provider automatically.'
+      : 'Off — stops at the first provider error.';
+  };
+
+  $('s-offline-fallback').onchange = () => {
+    window.api.send('ai:settings:set', { offlineFallback: $('s-offline-fallback').checked });
+    $('status-fallback').textContent = $('s-offline-fallback').checked
+      ? 'On — writes a local draft if every API fails.'
+      : 'Off — shows the error instead of a local draft.';
+  };
+
+  $('sys-save').onclick = () => {
+    const text = $('sys-text').value;
+    window.api.send('ai:settings:set', { systemPrompt: text });
+    $('status-sys').textContent = text.trim()
+      ? 'Saved — added to every AI request.'
+      : 'Cleared — built-in system rules only.';
   };
 
   $('soul-save').onclick = async () => {

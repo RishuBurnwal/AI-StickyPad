@@ -20,7 +20,7 @@ module.exports = defineConfig({
   },
   outputDir: 'test-results',
   projects: [
-    { name: 'electron', testMatch: /e2e\/electron\.spec\.js/ },
+    { name: 'electron', testMatch: /e2e\/(electron|writes|ai-settings)\.spec\.js/ },
     {
       name: 'chromium',
       testMatch: /e2e\/static\.spec\.js/,

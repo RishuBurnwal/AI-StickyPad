@@ -23,6 +23,28 @@ SAMPLE_RATE = 16000
 VAD_FRAME = 512
 
 
+def fit_vad_frames(audio) -> list:
+    """Split/pad any PCM chunk into exact VAD_FRAME blocks.
+
+    Loopback/soundcard often returns 256/1024/etc. Silero then silently
+    returns no start/end events — listening forever with no transcript.
+    """
+    import numpy as np
+    a = np.ascontiguousarray(np.asarray(audio, dtype=np.float32).reshape(-1))
+    if a.size == 0:
+        return []
+    out = []
+    i = 0
+    while i + VAD_FRAME <= a.size:
+        out.append(a[i:i + VAD_FRAME])
+        i += VAD_FRAME
+    if i < a.size:
+        pad = np.zeros(VAD_FRAME, dtype=np.float32)
+        pad[: a.size - i] = a[i:]
+        out.append(pad)
+    return out
+
+
 def highpass(audio: np.ndarray, sample_rate: int = SAMPLE_RATE, cutoff: float = 90.0) -> np.ndarray:
     """Second-order high-pass (two cascaded first-order stages).
 
@@ -100,7 +122,7 @@ class SileroVAD:
     """
 
     def __init__(self, threshold: float = 0.5,
-                 min_silence_ms: int = 420, speech_pad_ms: int = 90) -> None:
+                 min_silence_ms: int = 220, speech_pad_ms: int = 90) -> None:
         from silero_vad import VADIterator, load_silero_vad
         self._model = load_silero_vad(onnx=True)
         self.iterator = VADIterator(

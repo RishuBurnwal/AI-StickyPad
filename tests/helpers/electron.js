@@ -16,6 +16,7 @@ async function launchApp() {
     env: {
       ...process.env,
       ELECTRON_ENABLE_LOGGING: '1',
+      STT_PYTHON: process.env.STT_PYTHON || 'C:\\Python314\\python.exe',
     },
     timeout: 45000,
   });

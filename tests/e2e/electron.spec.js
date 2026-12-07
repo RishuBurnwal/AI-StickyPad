@@ -40,21 +40,25 @@ test('journey: colour palette has 7 swatches', async () => {
 test('journey: format pop B I U S', async () => {
   await ctx.note.locator('#format').click();
   await expect(ctx.note.locator('#formatPop')).toBeVisible();
+  await expect(ctx.note.locator('#format')).toHaveClass(/on/);
   await expect(ctx.note.locator('#formatPop [data-cmd]')).toHaveCount(4);
 });
 
 test('journey: timer strip chips', async () => {
   await ctx.note.locator('#timer').click();
   await expect(ctx.note.locator('#tstrip')).toBeVisible();
+  await expect(ctx.note.locator('#timer')).toHaveClass(/on/);
   await expect(ctx.note.locator('#tstrip [data-min]')).toHaveCount(3);
 });
 
 test('journey: AI pop has Custom prompt', async () => {
   await ctx.note.locator('#ai').click();
   await expect(ctx.note.locator('#ai-pop')).toBeVisible();
+  await expect(ctx.note.locator('#ai')).toHaveClass(/on/);
   await expect(ctx.note.locator('#ai-custom')).toBeVisible();
   await ctx.note.locator('#ai-pop-close').click();
   await expect(ctx.note.locator('#ai-pop')).toBeHidden();
+  await expect(ctx.note.locator('#ai')).not.toHaveClass(/on/);
 });
 
 test('journey: bar opens help', async () => {

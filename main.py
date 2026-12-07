@@ -100,64 +100,6 @@ def _child_env() -> dict[str, str]:
     return env
 
 
-def option_run() -> None:
-    # Run does not need npm on PATH if electron.exe is already installed.
-    if not ELECTRON_EXE.is_file():
-        if not ensure_deps():
-            return
-    if not ELECTRON_EXE.is_file():
-        print(f"ERROR: Electron binary missing:\n  {ELECTRON_EXE}")
-        print("Try deleting node_modules and running option 1 again (npm install).")
-        return
-    print("Starting AI-StickyPad...")
-    os.environ.pop("ELECTRON_RUN_AS_NODE", None)
-    log_path = ROOT / "electron-launch.log"
-    creation = 0
-    if sys.platform == "win32":
-        # BREAKAWAY: VS Code / jobs kill children. Do NOT use DETACHED_PROCESS —
-        # it drops the env/console in a way that often makes Electron exit at once.
-        creation = 0x01000000 | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    try:
-        log_f = log_path.open("w", encoding="utf-8")
-    except OSError:
-        log_f = subprocess.DEVNULL
-    try:
-        proc = subprocess.Popen(
-            [str(ELECTRON_EXE), str(ROOT)],
-            cwd=str(ROOT),
-            env=_child_env(),
-            stdout=log_f,
-            stderr=subprocess.STDOUT,
-            creationflags=creation,
-        )
-    except OSError as err:
-        print("ERROR: could not start Electron:", err)
-        return
-    finally:
-        if log_f is not subprocess.DEVNULL:
-            try:
-                log_f.close()
-            except OSError:
-                pass
-    # Give it a moment so a Node-mode / missing-lock crash is visible here.
-    time.sleep(1.2)
-    code = proc.poll()
-    if code is None:
-        print("App launched (control bar is in the top-right).")
-        print("If you already had a copy running, that instance was reused.")
-        return
-    print(f"Electron exited immediately (code {code}).")
-    try:
-        tail = log_path.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        tail = ""
-    if tail:
-        print("--- electron-launch.log ---")
-        print(tail[-2000:])
-    else:
-        print("No log output. Is another copy already running, or is the binary blocked?")
-
-
 def option_portable() -> None:
     if not ensure_deps() or not ensure_builder():
         return

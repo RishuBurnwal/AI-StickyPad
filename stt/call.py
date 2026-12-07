@@ -28,9 +28,9 @@ from engine import (
     PARTIAL_EVERY_S, PREROLL_S, SAMPLE_RATE, VAD_FRAME, Transcriber, log,
 )
 from utils.grammar_fix import fix_text
-from utils.preprocessing import SileroVAD, denoise
+from utils.preprocessing import SileroVAD, denoise, fit_vad_frames
 
-CALL_PARTIAL_EVERY_S = 1.4   # two channels share one CPU: slower partial cadence
+CALL_PARTIAL_EVERY_S = 0.35   # two channels share one CPU: slower partial cadence
 
 
 class Channel:
@@ -62,20 +62,20 @@ class Channel:
     def on_frame(self, frame: np.ndarray) -> None:
         if frame is None or frame.size == 0:
             return
-        frame = np.ascontiguousarray(frame.astype(np.float32, copy=False))
-        for ev in self.vad.push(frame):
-            if ev["type"] == "start":
-                self._on_start()
-            elif ev["type"] == "end":
-                self._on_end()
-        if self.speaking:
-            self._buf = np.concatenate([self._buf, frame])
-            self._maybe_partial()
-            if self._buf.size >= MAX_UTTERANCE_S * SAMPLE_RATE:
-                self._commit(restart=True)
-        else:
-            keep = int(PREROLL_S * SAMPLE_RATE)
-            self._preroll = np.concatenate([self._preroll, frame])[-keep:]
+        for frame in fit_vad_frames(frame):
+            for ev in self.vad.push(frame):
+                if ev["type"] == "start":
+                    self._on_start()
+                elif ev["type"] == "end":
+                    self._on_end()
+            if self.speaking:
+                self._buf = np.concatenate([self._buf, frame])
+                self._maybe_partial()
+                if self._buf.size >= MAX_UTTERANCE_S * SAMPLE_RATE:
+                    self._commit(restart=True)
+            else:
+                keep = int(PREROLL_S * SAMPLE_RATE)
+                self._preroll = np.concatenate([self._preroll, frame])[-keep:]
 
     def _on_start(self) -> None:
         self.speaking = True
@@ -96,7 +96,7 @@ class Channel:
     def _maybe_partial(self) -> None:
         if self._buf.size < MIN_PARTIAL_S * SAMPLE_RATE:
             return
-        if self._buf.size - self._last_partial_samples < int(0.5 * SAMPLE_RATE):
+        if self._buf.size - self._last_partial_samples < int(0.25 * SAMPLE_RATE):
             return
         now = time.perf_counter()
         if now - self._last_partial_t < CALL_PARTIAL_EVERY_S:
@@ -122,40 +122,97 @@ class Channel:
 
 
 class SpeakerLoopback:
-    """Capture what the default OUTPUT device is playing (WASAPI loopback).
+    """Capture default OUTPUT mix (YouTube, any app) via WASAPI loopback.
 
-    Uses the pure-python `soundcard` package; COM is initialised on the
-    worker thread (WASAPI calls fail there otherwise: 0x800401f0).
+    Place does not matter — we tap the speaker device, not a browser tab.
+    Prefer sounddevice WASAPI loopback; fall back to soundcard.
     """
 
-    def __init__(self, on_frame) -> None:
+    def __init__(self, on_frame, emit=None) -> None:
         self.on_frame = on_frame
+        self.emit = emit or (lambda _o: None)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        import soundcard as sc
-
-        spk = sc.default_speaker()
-        lb = sc.get_microphone(spk.id, include_loopback=True)
-        self._thread = threading.Thread(target=self._run, args=(lb,), name="stt-call-sys", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="stt-call-sys", daemon=True)
         self._thread.start()
 
-    def _run(self, lb) -> None:
+    def _run(self) -> None:
+        if self._run_soundcard() or self._run_wasapi():
+            return
+        self.emit({"type": "status", "message": "speaker loopback FAILED — enable stereo mix / default speaker"})
+        self.on_frame(None)
+
+    def _run_wasapi(self) -> bool:
+        try:
+            import queue as _q
+            import sounddevice as sd
+            wasapi = sd.WasapiSettings(loopback=True)
+            out_dev = sd.default.device[1]
+            q: _q.Queue = _q.Queue()
+
+            def cb(indata, frames, time_info, status):
+                if status:
+                    log("loopback status:", status)
+                q.put(indata[:, 0].copy())
+
+            stream = sd.InputStream(
+                samplerate=SAMPLE_RATE,
+                channels=1,
+                dtype="float32",
+                blocksize=VAD_FRAME,
+                device=out_dev,
+                extra_settings=wasapi,
+                callback=cb,
+            )
+            stream.start()
+            self.emit({"type": "status", "message": "speaker loopback ON (WASAPI — any app audio)"})
+            n = 0
+            peak = 0.0
+            while not self._stop.is_set():
+                try:
+                    frame = q.get(timeout=0.25)
+                except _q.Empty:
+                    continue
+                arr = frame.astype(np.float32, copy=False)
+                self.on_frame(arr)
+                if arr.size:
+                    peak = max(peak, float(np.sqrt(np.mean(np.square(arr)))))
+                n += 1
+                if n >= 32:
+                    kind = "speaker audio" if peak > 0.008 else "speaker silence"
+                    self.emit({"type": "status", "message": f"{kind} {peak:.3f} · loopback"})
+                    n = 0
+                    peak = 0.0
+            stream.stop()
+            stream.close()
+            return True
+        except Exception as err:
+            log("WASAPI loopback failed:", err)
+            self.emit({"type": "status", "message": f"WASAPI loopback failed: {err}"})
+            return False
+
+    def _run_soundcard(self) -> bool:
         try:
             import comtypes
             comtypes.CoInitialize()
         except Exception:
             pass
         try:
+            import soundcard as sc
+            spk = sc.default_speaker()
+            lb = sc.get_microphone(spk.id, include_loopback=True)
+            self.emit({"type": "status", "message": f"speaker loopback ON (soundcard: {spk.name})"})
             with lb.recorder(samplerate=SAMPLE_RATE, channels=1) as rec:
                 while not self._stop.is_set():
                     data = rec.record(numframes=VAD_FRAME)
                     if data.size:
                         self.on_frame(data.reshape(-1)[:VAD_FRAME].astype(np.float32))
+            return True
         except Exception as err:
-            log("loopback capture ended:", err)
-            self.on_frame(None)
+            log("soundcard loopback ended:", err)
+            return False
 
     def stop(self) -> None:
         self._stop.set()
@@ -172,10 +229,11 @@ class CallSession:
     """
 
     def __init__(self, emit, language: str = "hi", model: str = DEFAULT_MODEL,
-                 channels: list[str] | None = None) -> None:
+                 channels: list[str] | None = None, transcriber=None) -> None:
         self.emit = emit
+        self.language = language
         self.jobs: queue.Queue = queue.Queue()
-        self.transcriber = Transcriber(model)
+        self.transcriber = transcriber or Transcriber(model)
         self.active = channels or ["mic", "sys"]
         self.mic_ch = Channel("mic", self.jobs, emit, language)
         self.sys_ch = Channel("sys", self.jobs, emit, language)
@@ -192,7 +250,7 @@ class CallSession:
             self.mic_stream = MicStream(self.mic_ch.on_frame, self.emit)
             self.mic_stream.start()
         if "sys" in self.active:
-            self.loopback = SpeakerLoopback(self.sys_ch.on_frame)
+            self.loopback = SpeakerLoopback(self.sys_ch.on_frame, self.emit)
             self.loopback.start()
         self._worker = threading.Thread(target=self._work, name="stt-call-worker", daemon=True)
         self._worker.start()
@@ -210,8 +268,12 @@ class CallSession:
             try:
                 kind, ch, audio = job[0], job[1], job[2]
                 audio_ms = job[3] if len(job) > 3 else audio.size * 1000.0 / SAMPLE_RATE
-                raw = self.transcriber.transcribe(denoise(audio), "hi")
-                text = suppress_echo_text(fix_text(raw, "hi"), "hi")
+                lang = self.language or "auto"
+                tail = int(1.6 * SAMPLE_RATE)
+                if audio.size > tail and kind == "partial":
+                    audio = audio[-tail:]
+                raw = self.transcriber.transcribe(denoise(audio), lang)
+                text = suppress_echo_text(fix_text(raw, lang), lang)
                 if kind == "final" and not text and audio_ms < 400:
                     continue
                 self.emit({
