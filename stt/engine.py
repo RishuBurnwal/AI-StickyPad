@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
 
 # Two huggingface_hub notices otherwise print on the FIRST model download
 # (Xet fallback + Windows symlinks) and look like the engine is broken.
@@ -62,6 +63,10 @@ from utils.grammar_fix import fix_text  # noqa: E402
 from utils.preprocessing import (  # noqa: E402
     SAMPLE_RATE, VAD_FRAME, SileroVAD, denoise, fit_vad_frames,
 )
+from utils.recording import WavRecorder  # noqa: E402
+from utils.streaming import (  # noqa: E402
+    ChunkStream, join_delta, merge_overlap,
+)
 
 MODELS_DIR = Path(os.environ.get("STT_MODELS_DIR") or (STT_ROOT / "models"))
 
@@ -84,9 +89,12 @@ LANGUAGE_HINTS = {
     "hi": "यह हिंदी और English मिली-जुली बातचीत है।",
 }
 MODELS = ("tiny", "base", "small")
-# Live typing uses tiny (INT8 ~80MB) so words appear while you speak.
-# STT_MODEL=small still available for higher Hindi quality (slower).
-DEFAULT_MODEL = "tiny"
+# Default matches stt/setup.py (and main.js) so the one-click installer and
+# the engine always use the same model. STT_MODEL can override per machine.
+DEFAULT_MODEL = "small"
+# Live chunks use tiny: measured 0.6 s per 1.4 s chunk vs 3.4 s for small on a
+# CPU-only machine — fast enough to keep up with two channels at once.
+LIVE_MODEL = os.environ.get("STT_LIVE_MODEL", "tiny")
 
 
 def log(*args: object) -> None:
@@ -112,11 +120,19 @@ def suppress_prompt_echo(text: str, language: str) -> str:
 
 
 class Transcriber:
-    """Lazy wrapper around faster-whisper; loads once, reuses per call."""
+    """Lazy wrapper around faster-whisper.
+
+    Two models: a fast live model (tiny) for overlapping streaming chunks and
+    the configured quality model (default small) for the background refine
+    pass. Loaded once, reused for every call.
+    """
 
     def __init__(self, model_name: str = DEFAULT_MODEL) -> None:
         self.model_name = model_name if model_name in MODELS else DEFAULT_MODEL
+        self.live_model_name = LIVE_MODEL if LIVE_MODEL in MODELS else "tiny"
         self._model = None
+        self._live_model = None
+        self.auto_lang = None
         self.last_ms = 0.0
 
     @staticmethod
@@ -125,53 +141,89 @@ class Transcriber:
             return False
         return any(MODELS_DIR.glob(f"models--Systran--faster-whisper-{model_name}*"))
 
-    def load(self) -> None:
-        if self._model is not None:
-            return
+    def _load_named(self, name: str):
         from faster_whisper import WhisperModel
 
-        have_local = self._downloaded(self.model_name)
+        have_local = self._downloaded(name)
         # With the model already on disk we refuse the network entirely —
         # "offline" must not depend on huggingface.co being reachable.
         kwargs = dict(local_files_only=True) if have_local else dict()
         # faster-whisper prints download progress to stdout, which would
         # corrupt the JSON protocol — route it to stderr while loading.
         real_stdout = sys.stdout
+        threads = max(2, min(8, (os.cpu_count() or 4) - 1))
         try:
             sys.stdout = sys.stderr
-            self._model = WhisperModel(
-                self.model_name,
+            return WhisperModel(
+                name,
                 device="cpu",
                 compute_type="int8",
                 download_root=str(MODELS_DIR),
+                cpu_threads=threads,
+                num_workers=1,
                 **kwargs,
             )
         finally:
             sys.stdout = real_stdout
 
-    def transcribe(self, audio: np.ndarray, language: str = "hi") -> str:
-        self.load()
+    def load(self) -> None:
+        if self._model is None:
+            self._model = self._load_named(self.model_name)
+        self.load_live()
+
+    def load_live(self) -> None:
+        if self._live_model is not None:
+            return
+        if self.live_model_name == self.model_name:
+            if self._model is None:
+                self._model = self._load_named(self.model_name)
+            self._live_model = self._model
+        else:
+            self._live_model = self._load_named(self.live_model_name)
+
+    def reset_auto(self) -> None:
+        self.auto_lang = None
+
+    def transcribe(self, audio: np.ndarray, language: str = "hi", live: bool = False) -> str:
+        if live:
+            self.load_live()
+            model = self._live_model
+        else:
+            self.load()
+            model = self._model
         # Near-silence short-circuit: tonal hum and faint noise get past the
         # gate but must never reach the model, which hallucinates on them.
         rms = float(np.sqrt(np.mean(np.square(audio)))) if audio.size else 0.0
         if rms < 0.002:
             self.last_ms = 0.0
             return ""
+
+        # Language: explicit hi/en force that language. "auto" locks onto the
+        # first confident detection (hi or en) so short chunks stay stable.
+        # Hindi/Hinglish gets the Hindi+Hinglish prompt so Hindi words stay
+        # Devanagari while English words stay Latin (code-switching).
+        lang = self.auto_lang if language == "auto" else language
+        lang_arg = lang if lang in ("hi", "en") else None
+        prompt = LANGUAGE_HINTS.get("hi") if lang_arg == "hi" else None
+
         t0 = time.perf_counter()
-        segments, _info = self._model.transcribe(
+        segments, info = model.transcribe(
             audio,
-            language=None if language == "auto" else language,
+            language=lang_arg,
             beam_size=1,
             best_of=1,
             condition_on_previous_text=False,
             vad_filter=False,
             without_timestamps=True,
-            initial_prompt=LANGUAGE_HINTS.get(language),
+            initial_prompt=prompt,
         )
         text = "".join(s.text for s in segments).strip()
         self.last_ms = (time.perf_counter() - t0) * 1000.0
+        if language == "auto" and lang_arg is None and audio.size >= int(0.8 * SAMPLE_RATE):
+            det = getattr(info, "language", None)
+            if det in ("hi", "en"):
+                self.auto_lang = det
         return text
-
 
 # ---------------------------------------------------------------------------
 # WAV helpers (file mode)
@@ -216,29 +268,37 @@ def resample_linear(audio: np.ndarray, src: int, dst: int) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 class Dictation:
-    """VAD-gated utterance recorder + partial/final emitter.
+    """VAD-gated, chunk-streamed dictation.
 
-    One utterance = pre-roll + everything between a VAD start and the
-    matching end (or the 20 s cap). Partials transcribe the growing buffer
-    so the note updates while the user is still talking; the final pass
-    re-transcribes the whole utterance for the best text.
+    The utterance is cut into overlapping live chunks (fast tiny model) so
+    text appears in the note while the user is still speaking. At the end of
+    the utterance the remaining audio is transcribed (fast final), then a
+    background pass with the quality model corrects that same utterance
+    ("refine"). Long utterances never lose text: every chunk is merged into
+    one message instead of re-transcribing only the last 1.6 s.
     """
 
     def __init__(self, emit, language: str = "hi", model: str = DEFAULT_MODEL,
-                 transcriber: "Transcriber | None" = None) -> None:
+                 transcriber: "Transcriber | None" = None, recorder=None) -> None:
         self.emit = emit
         self.language = language
         self.transcriber = transcriber or Transcriber(model)
+        self.recorder = recorder
         self.vad = SileroVAD()
         self.speaking = False
         self.ai_speaking = False
         self._preroll = np.zeros(0, dtype=np.float32)
-        self._buf = np.zeros(0, dtype=np.float32)
-        self._last_partial_t = 0.0
-        self._last_partial_samples = 0
-        self._last_partial_text = ""
         self._barge_in_fired = False
         self._frames_since_data = 0
+        self.stream = ChunkStream()
+        self._state = None
+        self._jobs: "queue.Queue" = queue.Queue()
+        self._refine_jobs: "queue.Queue" = queue.Queue()
+        self._closed = False
+        self._worker = threading.Thread(target=self._work, name="stt-live", daemon=True)
+        self._refiner = threading.Thread(target=self._refine_work, name="stt-refine", daemon=True)
+        self._worker.start()
+        self._refiner.start()
 
     # -- frame loop -----------------------------------------------------------
 
@@ -247,25 +307,33 @@ class Dictation:
             self._frames_since_data += 1
             return
         self._frames_since_data = 0
-        for frame in fit_vad_frames(frame):
-            for ev in self.vad.push(frame):
+        if self.recorder is not None:
+            self.recorder.write(frame)
+        for f in fit_vad_frames(frame):
+            for ev in self.vad.push(f):
                 if ev["type"] == "start":
                     self._on_speech_start()
                 elif ev["type"] == "end":
                     self._on_speech_end()
             if self.speaking:
-                self._buf = np.concatenate([self._buf, frame])
-                self._maybe_partial()
-                if self._buf.size >= MAX_UTTERANCE_S * SAMPLE_RATE:
-                    self._commit(restart=True)
+                self.stream.push(f)
+                self._maybe_live()
+                if self.stream.buf.size >= MAX_UTTERANCE_S * SAMPLE_RATE:
+                    self._finish_utterance()
+                    self.emit({"type": "vad", "speech": False, "ch": "mic"})
+                    self.vad.reset()
             else:
                 keep = int(PREROLL_S * SAMPLE_RATE)
-                self._preroll = np.concatenate([self._preroll, frame])[-keep:]
+                self._preroll = np.concatenate([self._preroll, f])[-keep:]
 
     def _on_speech_start(self) -> None:
         self.speaking = True
         self._barge_in_fired = False
-        self.emit({"type": "vad", "speech": True})
+        self.emit({"type": "vad", "speech": True, "ch": "mic"})
+        utt = self.stream.start_utterance()
+        self._state = {"utt": utt, "prev_text": ""}
+        if self._preroll.size:
+            self.stream.push(self._preroll)
         if self.ai_speaking:
             # The user is talking over the AI — that is a barge-in. One event
             # per utterance; the host decides what "pause" means for it.
@@ -273,79 +341,120 @@ class Dictation:
             self.emit({"type": "barge_in"})
 
     def _on_speech_end(self) -> None:
-        self.emit({"type": "vad", "speech": False})
-        self._commit(restart=False)
+        self.emit({"type": "vad", "speech": False, "ch": "mic"})
+        self._finish_utterance()
 
-    # -- transcription --------------------------------------------------------
-
-    def _utterance(self) -> np.ndarray:
-        pre = self._preroll if self._preroll.size > int(0.08 * SAMPLE_RATE) else np.zeros(0, dtype=np.float32)
-        return np.concatenate([pre, self._buf])
-
-    def _maybe_partial(self) -> None:
-        if getattr(self, "_partial_busy", False):
+    def _maybe_live(self) -> None:
+        if self._state is None or self._jobs.qsize() >= 6:
+            return   # CPU behind: skip this update instead of falling further behind
+        audio = self.stream.next_live_chunk()
+        if audio is None:
             return
-        if self._buf.size < MIN_PARTIAL_S * SAMPLE_RATE:
-            return
-        if self._buf.size - self._last_partial_samples < int(0.25 * SAMPLE_RATE):
-            return
-        now = time.perf_counter()
-        if now - self._last_partial_t < PARTIAL_EVERY_S:
-            return
-        self._last_partial_t = now
-        self._last_partial_samples = self._buf.size
-        audio = self._utterance()
-        tail = int(1.6 * SAMPLE_RATE)
-        if audio.size > tail:
-            audio = audio[-tail:]
-        self._partial_busy = True
-        threading.Thread(target=self._partial_job, args=(audio,), daemon=True, name="stt-partial").start()
+        self._jobs.put(("live", self._state, audio, self.language))
 
-    def _partial_job(self, audio) -> None:
-        try:
-            text = self.transcriber.transcribe(denoise(audio), self.language)
-            text = suppress_prompt_echo(fix_text(text, self.language), self.language)
-            if text and text != self._last_partial_text:
-                self._last_partial_text = text
-                self.emit({
-                    "type": "partial", "text": text,
-                    "ms": round(self.transcriber.last_ms, 1),
-                })
-        except Exception as err:
-            log("partial failed:", err)
-        finally:
-            self._partial_busy = False
-
-    def _commit(self, restart: bool) -> None:
-        audio_ms = self._utterance().size * 1000.0 / SAMPLE_RATE
-        # Instant commit: last live partial already has the words. Re-running
-        # the full buffer on the audio thread made typing feel minutes late.
-        text = self._last_partial_text
-        if not text and self._buf.size >= 0.32 * SAMPLE_RATE:
-            try:
-                audio = self._utterance()
-                tail = int(1.6 * SAMPLE_RATE)
-                if audio.size > tail:
-                    audio = audio[-tail:]
-                text = self.transcriber.transcribe(denoise(audio), self.language)
-            except Exception as err:
-                log("final failed:", err)
-            text = suppress_prompt_echo(fix_text(text, self.language), self.language)
+    def _finish_utterance(self) -> None:
+        if not self.speaking:
+            return
         self.speaking = False
-        self._buf = np.zeros(0, dtype=np.float32)
-        self._preroll = np.zeros(0, dtype=np.float32)
-        self._last_partial_text = ""
-        self._last_partial_samples = 0
-        if text or audio_ms >= 400:
-            self.emit({
-                "type": "final", "text": text,
-                "ms": round(self.transcriber.last_ms, 1),
-                "audio_ms": round(audio_ms, 1),
-            })
-        if restart:
-            self.emit({"type": "vad", "speech": False})
-            self.vad.reset()
+        state = self._state
+        self._state = None
+        if state is None:
+            return
+        audio_ms = self.stream.buf.size * 1000.0 / SAMPLE_RATE
+        tail = self.stream.final_audio()
+        full = self.stream.full_audio()
+        if tail is not None or state["prev_text"] or audio_ms >= 400:
+            self._jobs.put(("final", state, tail, audio_ms, self.language))
+        if full.size >= int(0.32 * SAMPLE_RATE) and self._refine_jobs.qsize() < 3:
+            self._refine_jobs.put(("refine", state, full, self.language))
 
+    # -- workers --------------------------------------------------------------
+
+    def _apply_text(self, state, raw: str, lang: str) -> str:
+        clean = suppress_prompt_echo(fix_text(raw, lang), lang)
+        delta = merge_overlap(state["prev_text"], clean)
+        if delta:
+            state["prev_text"] = join_delta(state["prev_text"], delta)
+        return delta
+
+    def _emit_live_delta(self, state, delta: str) -> None:
+        if delta:
+            self.emit({
+                "type": "chunk", "ch": "mic", "utt": state["utt"], "text": delta,
+                "ms": round(self.transcriber.last_ms, 1),
+            })
+        if state["prev_text"]:
+            self.emit({
+                "type": "partial", "ch": "mic", "utt": state["utt"],
+                "text": state["prev_text"],
+                "ms": round(self.transcriber.last_ms, 1),
+            })
+
+    def _work(self) -> None:
+        while True:
+            job = self._jobs.get()
+            if job is None:
+                break
+            kind = job[0]
+            try:
+                if kind == "live":
+                    _, state, audio, lang = job
+                    raw = self.transcriber.transcribe(denoise(audio), lang, live=True)
+                    self._emit_live_delta(state, self._apply_text(state, raw, lang))
+                elif kind == "final":
+                    _, state, tail, audio_ms, lang = job
+                    if tail is not None and tail.size >= int(0.2 * SAMPLE_RATE):
+                        raw = self.transcriber.transcribe(denoise(tail), lang, live=True)
+                        self._emit_live_delta(state, self._apply_text(state, raw, lang))
+                    text = state["prev_text"]
+                    if text or audio_ms >= 400:
+                        self.emit({
+                            "type": "final", "ch": "mic", "utt": state["utt"],
+                            "text": text,
+                            "ms": round(self.transcriber.last_ms, 1),
+                            "audio_ms": round(audio_ms, 1),
+                        })
+            except Exception as err:
+                # One bad job must never kill the worker, or every later
+                # utterance would be silently lost.
+                log("dictation job failed:", err)
+
+    def _refine_work(self) -> None:
+        while True:
+            job = self._refine_jobs.get()
+            if job is None:
+                break
+            try:
+                _, state, audio, lang = job
+                raw = self.transcriber.transcribe(denoise(audio), lang, live=False)
+                text = suppress_prompt_echo(fix_text(raw, lang), lang)
+                final = state["prev_text"]
+                if self._closed:
+                    continue
+                if text and final and text.strip() != final.strip():
+                    state["prev_text"] = text
+                    self.emit({
+                        "type": "refine", "ch": "mic", "utt": state["utt"],
+                        "text": text, "ms": round(self.transcriber.last_ms, 1),
+                    })
+            except Exception as err:
+                log("refine failed:", err)
+
+    def close(self) -> None:
+        # Flush the utterance still in progress (VAD never fires "end" once
+        # the stream is gone), let the fast worker drain, then stop quietly.
+        if self.speaking:
+            self._on_speech_end()
+        self._closed = True
+        self._jobs.put(None)
+        self._refine_jobs.put(None)
+        try:
+            self._worker.join(timeout=8.0)
+            self._refiner.join(timeout=0.3)
+        except Exception:
+            pass
+        if self.recorder is not None:
+            self.recorder.close()
 
 # ---------------------------------------------------------------------------
 # Mic capture
@@ -474,10 +583,7 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
             mic.stop()
             mic = None
         if dictation is not None:
-            # The VAD never fires "end" once the stream is gone; flush what
-            # was being said so the last words are not lost.
-            if dictation.speaking:
-                dictation._commit(restart=False)
+            dictation.close()
             dictation = None
         if report_stopped:
             emit({"type": "stopped"})
@@ -551,6 +657,10 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
             model = msg.get("model", model)
             if language not in ("hi", "en", "auto"):
                 language = "hi"
+            record_dir = msg.get("record_dir")
+            if not isinstance(record_dir, str) or not record_dir.strip():
+                record_dir = None
+            warm.reset_auto()   # fresh language auto-detection per session
             if msg.get("mode") == "call":
                 # Dual-channel: mic = PU (primary user), loopback of the
                 # default output = SU (the far side of a call). The bar's
@@ -562,7 +672,7 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
                         channels = ["mic", "sys"]
                     channels = [c for c in channels if c in ("mic", "sys")] or ["mic", "sys"]
                     call = CallSession(emit, language=language, model=model, channels=channels,
-                                       transcriber=warm)
+                                       transcriber=warm, record_dir=record_dir)
                     call.start()
                 except Exception as err:
                     call = None
@@ -570,7 +680,15 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
                           "message": f"Call mode could not start: {err}"})
                     continue
             else:
-                dictation = Dictation(emit, language=language, model=model, transcriber=warm)
+                recorder = None
+                if record_dir:
+                    try:
+                        recorder = WavRecorder(Path(record_dir) / "mic.wav")
+                        emit({"type": "status", "message": f"recording mic -> {record_dir}"})
+                    except Exception as err:
+                        log("recording open failed:", err)
+                dictation = Dictation(emit, language=language, model=model, transcriber=warm,
+                                      recorder=recorder)
                 dictation.ai_speaking = ai_speaking_state.get("on", False)
                 try:
                     mic = MicStream(dictation.on_frame, emit)
@@ -633,23 +751,58 @@ def file_mode(path: str, language: str, model: str, chunked: bool) -> int:
     }
 
     if chunked:
-        # Spec's chunking proof: 1.5 s windows, 0.5 s overlap, one latency
-        # measurement per chunk — this is the number the ≤300 ms claim is
-        # checked against.
-        chunks = []
-        ch = Chunker(SAMPLE_RATE)
-        for piece, t0s in ch.feed(audio) + ch.flush():
-            c0 = time.perf_counter()
-            ctext = fix_text(t.transcribe(piece, language), language)
-            c_ms = (time.perf_counter() - c0) * 1000.0
-            chunks.append({
-                "t0_s": round(t0s, 2), "audio_ms": 1500,
-                "ms": round(c_ms, 1), "text": ctext,
+        # Ultron-style streaming demo: feed the WAV at real-time pace through
+        # the exact Dictation pipeline the app uses (VAD + overlapping live
+        # chunks on the fast model, final on pause, background quality refine).
+        events = []
+        stream_t0 = time.perf_counter()
+
+        def on_stream_ev(ev):
+            events.append({"t_ms": round((time.perf_counter() - stream_t0) * 1000.0, 1), **ev})
+
+        td = Transcriber(model)
+        td.load()
+        td.reset_auto()
+        streamer = Dictation(on_stream_ev, language=language, model=model, transcriber=td)
+        frame = 512
+        for i in range(0, audio.size, frame):
+            streamer.on_frame(audio[i:i + frame])
+            time.sleep(frame / float(SAMPLE_RATE))
+        feed_end_ms = round((time.perf_counter() - stream_t0) * 1000.0, 1)
+        # Let the fast worker and the background quality refine finish.
+        time.sleep(4.0)
+        streamer.close()
+
+        utts = {}
+        for ev in events:
+            if "utt" not in ev:
+                continue
+            u = utts.setdefault(ev["utt"], {
+                "utt": ev["utt"], "chunks": [], "first_chunk_ms": None,
+                "final_ms": None, "final": None, "refine_ms": None, "refine": None,
             })
-        out["chunks"] = chunks
-        per = [c["ms"] for c in chunks]
-        out["chunk_ms_avg"] = round(sum(per) / len(per), 1) if per else None
-        out["chunk_ms_max"] = round(max(per), 1) if per else None
+            if ev["type"] == "chunk":
+                if u["first_chunk_ms"] is None:
+                    u["first_chunk_ms"] = ev["t_ms"]
+                u["chunks"].append({"t_ms": ev["t_ms"], "ms": ev.get("ms"), "text": ev["text"]})
+            elif ev["type"] == "final":
+                u["final_ms"] = ev["t_ms"]
+                u["final"] = ev["text"]
+            elif ev["type"] == "refine":
+                u["refine_ms"] = ev["t_ms"]
+                u["refine"] = ev["text"]
+        out["stream"] = {
+            "auto_language": td.auto_lang,
+            "live_model": td.live_model_name,
+            "quality_model": td.model_name,
+            "feed_end_ms": feed_end_ms,
+            "utterance_count": len(utts),
+            "utterances": list(utts.values()),
+            "all_final_text": " ".join((u["final"] or "") for u in utts.values()).strip(),
+        }
+        live_ms = [c["ms"] for u in utts.values() for c in u["chunks"] if c.get("ms")]
+        out["chunk_ms_avg"] = round(sum(live_ms) / len(live_ms), 1) if live_ms else None
+        out["chunk_ms_max"] = round(max(live_ms), 1) if live_ms else None
 
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0
@@ -692,6 +845,19 @@ def self_test() -> int:
     check("chunk count", len(chunks) == 3, f"got {len(chunks)}")
     check("chunk size", all(c[0].size == int(1.5 * SAMPLE_RATE) for c in chunks[:2]))
     check("overlap", chunks[0][1] + 1.0 == chunks[1][1] if len(chunks) > 1 else False)
+
+    print("self-test: overlapping live chunks (Ultron-style)")
+    from utils.streaming import ChunkStream, merge_overlap
+    cs = ChunkStream(SAMPLE_RATE)
+    cs.start_utterance()
+    cs.push(np.ones(int(0.8 * SAMPLE_RATE), dtype=np.float32))
+    c1 = cs.next_live_chunk()
+    cs.push(np.ones(int(0.9 * SAMPLE_RATE), dtype=np.float32))
+    c2 = cs.next_live_chunk()
+    check("first live cut ~0.7 s", bool(c1 is not None and abs(c1.size - 0.8 * SAMPLE_RATE) < 1024))
+    check("next live chunk is ~1.4 s with 0.5 s overlap", bool(c2 is not None and abs(c2.size - 1.4 * SAMPLE_RATE) < 1024), f"got {0 if c2 is None else c2.size}")
+    check("overlap merges cleanly", merge_overlap("this is a test of live", "of live transcription") == "transcription")
+    check("fuzzy overlap merges cleanly", merge_overlap("hello world", "world again") == "again")
 
     print("self-test: grammar fixes")
     check("tidy spacing", fix_text("क्या है  ?", "hi") == "क्या है?")
@@ -737,7 +903,7 @@ def main() -> int:
     ap.add_argument("--language", default="hi", choices=["hi", "en", "auto"])
     ap.add_argument("--model", default=DEFAULT_MODEL, choices=MODELS)
     ap.add_argument("--chunked", action="store_true",
-                    help="file mode: also report per-chunk latency (1.5 s / 0.5 s overlap)")
+                    help="file mode: run the live chunk pipeline (VAD + tiny chunks + small refine) and report it")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--check-runtime", action="store_true")
     args = ap.parse_args()

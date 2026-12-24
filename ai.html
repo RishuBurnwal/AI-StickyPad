@@ -483,6 +483,28 @@
     </div>
 
     <div class="card">
+      <h3>Faster-whisper install (one click)</h3>
+      <p class="hint" id="stt-install-status" style="margin:0 0 6px">Checking…</p>
+      <div class="row">
+        <button id="stt-install-btn" class="btn">Install faster-whisper</button>
+      </div>
+      <div id="stt-install-log" class="hint" style="white-space:pre-wrap; max-height:120px; overflow:auto; margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h3>Session recording (meeting)</h3>
+      <div class="field">
+        <label><input id="dict-record" type="checkbox" checked /> Save mic + speaker audio separately</label>
+      </div>
+      <p class="hint" style="margin:2px 0 0">
+        Saved in <b>Notes/Recordings/&lt;name + time&gt;/</b>: <b>mic.wav</b> (PU), <b>speaker.wav</b> (SU)
+        and <b>transcript.md</b>. Mic and speaker come from separate capture channels, so the two
+        voices never mix.
+      </p>
+      <div id="dict-last-recording" class="hint"></div>
+    </div>
+
+    <div class="card">
       <h3>Speaker names &amp; colours</h3>
       <p class="hint" style="margin:0">
         PU / SU rename, colours aur the one definable user — <b>Speakers</b> tab me.
@@ -644,10 +666,35 @@
     document.querySelectorAll('#dict-lang-row .opt').forEach((b) => {
       b.classList.toggle('sel', b.dataset.lang === dictSettings.language);
     });
+    $('dict-record').checked = dictSettings.recordSession !== false;
     const lm = { mic: 'Only mic (PU)', sys: 'Only speaker (SU)', both: 'Both sides' };
     const lg = { auto: 'Auto-detect', hi: 'Hindi/Hinglish', en: 'English' };
     $('dict-status').textContent =
       `Current: ${lm[dictSettings.listener]} · ${lg[dictSettings.language]} — notes ka 🎤 bas on/off hai.`;
+  }
+
+  let sttInstallBusy = false;
+  async function loadSttInstall() {
+    let s;
+    try { s = await window.api.invoke('stt:install:status'); } catch (e) { return; }
+    if (!s) return;
+    const el = $('stt-install-status');
+    const btn = $('stt-install-btn');
+    if (s.installed) {
+      el.textContent = `Installed ✓ · faster-whisper ready (model: ${s.model}).`;
+      el.className = 'hint ok';
+      btn.textContent = 'Installed ✓';
+      btn.disabled = true;
+    } else {
+      const bits = [];
+      if (!s.pythonFound) bits.push('Python packages missing');
+      if (!s.modelPresent) bits.push(`model '${s.model}' not downloaded`);
+      if (!s.sileroPresent) bits.push('VAD file missing');
+      el.textContent = `Not installed · ${bits.join(' · ') || 'setup needed'} — press install once.`;
+      el.className = 'hint err';
+      btn.textContent = 'Install faster-whisper';
+      btn.disabled = sttInstallBusy;
+    }
   }
 
   async function loadDictation() {
@@ -655,7 +702,65 @@
       const s = await window.api.invoke('stt:settings:get');
       if (s) { dictSettings = s; renderDictation(); }
     } catch (e) { /* keep defaults shown */ }
+    loadSttInstall();
   }
+
+  $('stt-install-btn').onclick = async () => {
+    if (sttInstallBusy) return;
+    sttInstallBusy = true;
+    const btn = $('stt-install-btn');
+    const el = $('stt-install-status');
+    const log = $('stt-install-log');
+    btn.disabled = true;
+    btn.textContent = 'Installing…';
+    el.textContent = 'Installing faster-whisper — first run downloads the model once (a few minutes).';
+    el.className = 'hint busy';
+    log.textContent = '';
+    const res = await window.api.invoke('stt:install');
+    sttInstallBusy = false;
+    if (res && res.ok) {
+      el.textContent = `Installed ✓ · faster-whisper ready (model: ${res.status ? res.status.model : ''}).`;
+      el.className = 'hint ok';
+      btn.textContent = 'Installed ✓';
+      btn.disabled = true;
+    } else {
+      el.textContent = `Install failed — ${(res && res.message) || 'see log above'}`;
+      el.className = 'hint err';
+      btn.textContent = 'Try install again';
+      btn.disabled = false;
+    }
+  };
+  window.api.on('stt:install-progress', (p) => {
+    if (!p || !p.message) return;
+    const log = $('stt-install-log');
+    if (!log) return;
+    log.textContent += p.message + '\n';
+    log.scrollTop = log.scrollHeight;
+  });
+  window.api.on('stt:install-done', (p) => {
+    if (!p) return;
+    sttInstallBusy = false;
+    const el = $('stt-install-status');
+    const btn = $('stt-install-btn');
+    if (p.ok) {
+      el.textContent = `Installed ✓ · faster-whisper ready (model: ${p.status ? p.status.model : ''}).`;
+      el.className = 'hint ok';
+      btn.textContent = 'Installed ✓';
+      btn.disabled = true;
+    } else {
+      el.textContent = `Install failed — ${p.message || 'see log'}`;
+      el.className = 'hint err';
+      btn.textContent = 'Try install again';
+      btn.disabled = false;
+    }
+  });
+  window.api.on('stt:recording-saved', (p) => {
+    if (p && p.dir) $('dict-last-recording').textContent = `Last recording: ${p.dir} (${p.lines || 0} lines)`;
+  });
+  $('dict-record').onchange = () => {
+    dictSettings.recordSession = $('dict-record').checked;
+    window.api.send('stt:settings:set', { recordSession: $('dict-record').checked });
+  };
 
   document.querySelectorAll('#dict-listener-row .opt').forEach((b) => {
     b.onclick = () => {
@@ -686,9 +791,9 @@
     let reg;
     try { reg = await window.api.invoke('stt:speakers:get'); } catch (e) { return; }
     if (!reg) return;
-    $('sp-pu-label').value = reg.PU ? reg.PU.label : 'PU';
+    $('sp-pu-label').value = reg.PU ? reg.PU.label : 'User';
     $('sp-pu-color').value = reg.PU ? reg.PU.color : '#1c60c8';
-    $('sp-su-label').value = reg.SU ? reg.SU.label : 'SU';
+    $('sp-su-label').value = reg.SU ? reg.SU.label : 'Speaker';
     $('sp-su-color').value = reg.SU ? reg.SU.color : '#b3170f';
     $('sp-def-label').value = reg.defined ? reg.defined.label : '';
     $('sp-def-color').value = reg.defined ? reg.defined.color : '#14733a';
@@ -757,7 +862,7 @@
     $('c-base').value = (settings.custom && settings.custom.baseUrl) || '';
     $('c-model').value = (settings.custom && settings.custom.model) || '';
     $('s-auto-fallback').checked = settings.autoFallback !== false;
-    $('s-offline-fallback').checked = settings.offlineFallback !== false;
+    $('s-offline-fallback').checked = settings.offlineFallback === true;
     $('sys-text').value = settings.systemPrompt || '';
     try {
       const soul = await window.api.invoke('ai:soul:get');

@@ -1013,8 +1013,13 @@
         return false;
       }
       applyAiResult(res.html, label);
-      const extra = res.mode === 'lines' ? ` (lines ${ (res.lines || []).join(', ') } only)` : '';
-      aiStatus(`Done in ${res.latencyMs} ms${extra}. ↶ to undo.`, 'ok');
+      if (res.usedProvider === 'offline') {
+        aiStatus(`Cloud API failed (${res.offlineReason || 'no provider answered'}) — wrote a local offline draft. Fix the key in AI → Settings → Keys.`, 'err');
+        return true;
+      }
+      const extra = res.mode === 'lines' ? ` (lines ${ (res.lines || []).join(', ') } only)`
+        : res.mode === 'answer' ? ' (answer added below the note)' : '';
+      aiStatus(`Done via ${res.usedProvider}/${res.usedModel} in ${res.latencyMs} ms${extra}. ↶ to undo.`, 'ok');
       return true;
     } catch (err) {
       const msg = err && err.message ? err.message : 'Unexpected error.';
@@ -1097,30 +1102,79 @@
     sttDraft.textContent = (who + spoken).trim();
   });
 
+  // Live chunked transcription: each utterance gets one block per channel.
+  // stt:chunk appends deltas while the person is still speaking, stt:final
+  // replaces the block with the fast final text, and stt:refine corrects
+  // that same block after the background quality pass.
+  const sttBlocks = new Map();
+  function sttBlockKey(p) {
+    return `${(p && p.ch) || 'mic'}:${p && p.utt != null ? p.utt : 'single'}`;
+  }
+  function sttAppend(p, spoken, replace) {
+    const key = sttBlockKey(p);
+    let blk = sttBlocks.get(key);
+    if (!blk) {
+      const div = document.createElement('div');
+      let txt;
+      if (p && p.speaker) {
+        // Speaker label as a keyed span: renaming the speaker later updates
+        // every one of these at once (stt:speakers-changed), never one by one.
+        const lbl = document.createElement('span');
+        lbl.className = 'spk';
+        lbl.dataset.speaker = p.speaker.key;
+        lbl.style.background = p.speaker.color;
+        lbl.textContent = `${p.speaker.label}:`;
+        div.appendChild(lbl);
+        txt = document.createTextNode(' ');
+        div.appendChild(txt);
+      } else {
+        txt = document.createTextNode('');
+        div.appendChild(txt);
+      }
+      text.appendChild(div);
+      blk = { div, txt };
+      sttBlocks.set(key, blk);
+      if (sttBlocks.size > 120) sttBlocks.delete(sttBlocks.keys().next().value);
+    }
+    if (replace) {
+      blk.txt.textContent = ' ' + spoken;
+    } else {
+      const prev = (blk.txt.textContent || '').trim();
+      blk.txt.textContent = ' ' + (prev ? prev + ' ' : '') + spoken;
+    }
+    lastHtml = text.innerHTML;
+    saveBody();
+  }
+
+  window.api.on('stt:chunk', (p) => {
+    const spoken = ((p && p.text) || '').trim();
+    if (!spoken) return;
+    if (sttDraft) { sttDraft.remove(); sttDraft = null; }
+    if (sttText.textContent) sttText.textContent = '';
+    const fresh = !sttBlocks.has(sttBlockKey(p));
+    if (fresh) pushUndo(text.innerHTML);
+    sttAppend(p, spoken, false);
+  });
+
   window.api.on('stt:final', (p) => {
     const spoken = ((p && p.text) || '').trim();
     sttText.textContent = '';
     if (sttDraft) { sttDraft.remove(); sttDraft = null; }
     if (!spoken) return;
-    pushUndo(text.innerHTML);
-    const div = document.createElement('div');
-    if (p.speaker) {
-      // Speaker label as a keyed span: renaming the speaker later updates
-      // every one of these at once (stt:speakers-changed), never one by one.
-      const lbl = document.createElement('span');
-      lbl.className = 'spk';
-      lbl.dataset.speaker = p.speaker.key;
-      lbl.style.background = p.speaker.color;
-      lbl.textContent = `${p.speaker.label}:`;
-      div.appendChild(lbl);
-      div.appendChild(document.createTextNode(' ' + spoken));
-    } else {
-      div.textContent = spoken;
-    }
-    text.appendChild(div);
+    const existing = p && p.utt != null && sttBlocks.has(sttBlockKey(p));
+    if (!existing) pushUndo(text.innerHTML);
+    sttAppend(p, spoken, true);
+    showToast(`🎙 ${spoken.length > 44 ? `${spoken.slice(0, 44)}…` : spoken}`);
+  });
+
+  window.api.on('stt:refine', (p) => {
+    const spoken = ((p && p.text) || '').trim();
+    if (!spoken) return;
+    const blk = sttBlocks.get(sttBlockKey(p));
+    if (!blk) return;
+    blk.txt.textContent = ' ' + spoken;
     lastHtml = text.innerHTML;
     saveBody();
-    showToast(`🎙 ${spoken.length > 44 ? `${spoken.slice(0, 44)}…` : spoken}`);
   });
 
   // Rename / recolour propagates: every keyed label in every note updates

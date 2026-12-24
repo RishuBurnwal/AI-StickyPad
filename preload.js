@@ -31,6 +31,7 @@ const INVOKE = {
     'ai:prompts:folders', 'ai:prompts:list', 'ai:settings:get', 'ai:soul:get',
     'ai:soul:set', 'ai:keys:list', 'ai:models:fetch', 'ai:model:test',
     'stt:settings:get', 'stt:speakers:get',
+    'stt:install:status', 'stt:install',
   ],
   help: [],
   history: ['history:list'],
@@ -40,12 +41,14 @@ const LISTEN = {
   note: [
     'note:saved', 'note:focus-text', 'timer:set', 'timer:custom',
     'stt:state', 'stt:starting', 'stt:vad', 'stt:progress', 'stt:partial',
+    'stt:chunk', 'stt:refine',
     'stt:final', 'stt:error', 'stt:stopped', 'stt:speakers-changed',
   ],
   bar: ['collapsed', 'state', 'timer:set', 'timer:custom', 'stt:settings-changed'],
   ai: [
     'ai:prompts-changed', 'ai:show-page', 'ai:keys-changed',
     'stt:settings-changed', 'stt:speakers-changed',
+    'stt:install-progress', 'stt:install-done', 'stt:recording-saved',
   ],
   help: [],
   history: ['history:changed'],

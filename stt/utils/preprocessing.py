@@ -122,7 +122,7 @@ class SileroVAD:
     """
 
     def __init__(self, threshold: float = 0.5,
-                 min_silence_ms: int = 220, speech_pad_ms: int = 90) -> None:
+                 min_silence_ms: int = 800, speech_pad_ms: int = 90) -> None:
         from silero_vad import VADIterator, load_silero_vad
         self._model = load_silero_vad(onnx=True)
         self.iterator = VADIterator(
