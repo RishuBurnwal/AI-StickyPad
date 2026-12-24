@@ -669,7 +669,12 @@
   };
 
   // ---- tabs ---------------------------------------------------------------
+  const PAGES = ['prompts', 'settings', 'speakers', 'dictation'];
   function showPage(name) {
+    if (!PAGES.includes(name)) return;
+    // Remember the last tab, so reopening the AI window does not always land
+    // on Prompts. localStorage survives the window and an app restart.
+    try { localStorage.setItem('ai:lastPage', name); } catch (e) { /* ignore */ }
     $('page-prompts').classList.toggle('show', name === 'prompts');
     $('page-settings').classList.toggle('show', name === 'settings');
     $('page-speakers').classList.toggle('show', name === 'speakers');
@@ -689,6 +694,12 @@
   $('tab-settings').onclick = () => showPage('settings');
   $('tab-speakers').onclick = () => showPage('speakers');
   $('tab-dictation').onclick = () => showPage('dictation');
+  // Land on the tab the user looked at last; a fresh install still starts on
+  // Prompts. The bar's mic button overrides this with Dictation after load.
+  try {
+    const lastPage = localStorage.getItem('ai:lastPage');
+    if (PAGES.includes(lastPage)) showPage(lastPage);
+  } catch (e) { /* ignore */ }
   $('close').onclick = () => window.api.send('ai:close');
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') window.api.send('ai:close');

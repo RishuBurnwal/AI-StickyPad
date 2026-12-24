@@ -3492,6 +3492,7 @@ ipcMain.on('notes:menu', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
 
+  let focusId = null;
   const template = [];
   for (const [id, note] of noteData) {
     const typed = String(note.title || '').trim();
@@ -3499,17 +3500,7 @@ ipcMain.on('notes:menu', (event) => {
     const name = (typed || first || 'Untitled note').slice(0, 52);
     template.push({
       label: `${id === HOME_NOTE_ID ? 'Default · ' : ''}${note.pinned ? 'Pinned · ' : ''}${name}`,
-      click: () => {
-        const noteWin = noteWins.get(id);
-        if (!noteWin || noteWin.isDestroyed()) return;
-        if (notesHidden) setNotesHidden(false);
-        if (noteWin.isMinimized()) noteWin.restore();
-        noteWin.show();
-        noteWin.focus();
-        noteWin.moveTop();
-        lastActiveNoteId = id;
-        noteWin.webContents.send('note:focus-text');
-      },
+      click: () => { focusId = id; },
     });
   }
   if (!template.length) template.push({ label: 'No open notes', enabled: false });
@@ -3518,7 +3509,14 @@ ipcMain.on('notes:menu', (event) => {
     { label: 'New note', click: () => createNote({}, { focus: true }) },
     { label: archive.length ? `History — ${archive.length} deleted` : 'History', click: toggleHistory },
   );
-  popupMenu(win, template);
+  // The bar is the menu owner, so Windows gives it focus back as the popup
+  // closes. Raise the chosen note from the close callback, one tick later, so
+  // the note keeps focus and the bar only stays topmost.
+  popupMenu(win, template, () => {
+    const id = focusId;
+    focusId = null;
+    if (id) setTimeout(() => raiseNote(id), 40);
+  });
 });
 
 // The bar's 🔝: raise the note the user last worked in. ONLY that — it does
@@ -3841,12 +3839,31 @@ function gcImages() {
 // open: raising the owner does not close its own popup (measured - the menu
 // stayed up for 1.4 s across three watchdog ticks), and a guard here could get
 // stuck on and silently retire the watchdog for good.
-function popupMenu(win, template) {
+function popupMenu(win, template, onClosed) {
   // Windows will not show an owned popup unless the owner is the foreground
   // window; the menu then simply never appears. Clicking the button that opens
   // the menu focuses the note anyway, so this only removes the timing dependence.
   if (win && !win.isDestroyed() && !win.isFocused()) win.focus();
-  Menu.buildFromTemplate(template).popup({ window: win });
+  Menu.buildFromTemplate(template).popup({
+    window: win,
+    // Fires after the popup is gone. Windows hands focus back to the owner as
+    // it closes, so anything that must win that race belongs here, not in the
+    // item's click handler.
+    ...(typeof onClosed === 'function' ? { callback: onClosed } : {}),
+  });
+}
+
+/** Bring one live note forward and put the caret in it. */
+function raiseNote(id) {
+  const win = noteWins.get(id);
+  if (!win || win.isDestroyed()) return;
+  if (notesHidden) setNotesHidden(false);
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  win.moveTop();
+  lastActiveNoteId = id;
+  win.webContents.send('note:focus-text');
 }
 
 // A native menu rather than an in-page dropdown: a note window can be as small

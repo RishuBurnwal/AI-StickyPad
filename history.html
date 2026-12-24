@@ -95,7 +95,6 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
-  .preview .empty { color: #7b828c; font-style: italic; }
   .meta { margin-top: 4px; color: #7b828c; font-size: 11px; }
   .acts { flex: 0 0 auto; display: flex; flex-direction: column; gap: 5px; }
   .acts button {
@@ -187,26 +186,26 @@
       const preview = document.createElement('div');
       preview.className = 'preview';
       const plain = String(e.text || '').trim();
+      const typedTitle = String(e.title || '').trim();
       const images = (String(e.html || '').match(/<img\b/gi) || []).length;
-      if (plain) {
-        preview.textContent = plain.slice(0, 220);
-      } else {
-        preview.innerHTML = '<span class="empty">(no text)</span>';
-      }
+      // The heading already carries the title (or the first line), so the
+      // preview shows only the text below it — no repeated line.
+      const below = typedTitle ? plain : plain.split('\n').slice(1).join('\n').trim();
+      if (below) preview.textContent = below.slice(0, 220);
+      else preview.remove();
 
       const meta = document.createElement('div');
       meta.className = 'meta';
       meta.textContent = `deleted ${when(e.deletedAt)}`
         + (images ? ` · ${images} picture${images > 1 ? 's' : ''}` : '');
 
-      // The name makes a long list easy to scan; the preview stays below it.
       const name = document.createElement('div');
       name.className = 'name';
-      name.textContent = (String(e.title || '').trim()
+      name.textContent = (typedTitle
         || plain.split('\n')[0]
         || 'Untitled note').slice(0, 80);
 
-      body.append(name, preview, meta);
+      body.append(name, ...(below ? [preview] : []), meta);
 
       const acts = document.createElement('div');
       acts.className = 'acts';
