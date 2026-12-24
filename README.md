@@ -24,6 +24,7 @@ Quit with the red `✕` on the control bar. To start with Windows: `Win+R` → `
 - 7-colour palette; title field names the window and exported files
 - Line-number gutter (Notepad++ style: unselectable, aligned to each line)
 - Instant autosave of live markdown to `Notes/live/<id>/note.md` (+ `img/`)
+- **Default note**: the first note has a `Default` badge and a lock. It always reopens at the same size and place, cannot be deleted, and never duplicates on restart. `＋` makes normal notes you can delete
 - Undo / redo (`↶ ↷`) for typing and AI applies; two-step delete; History (`Ctrl+Alt+D`)
 
 ### AI (`✦` on the bar or a note, or `Ctrl+Alt+Y`)
@@ -38,8 +39,9 @@ Three request modes:
 | Generation (`write a haiku`, `draft a leave mail`, empty note) | API is called in **document mode**. The generated document replaces the note (undoable with `↶`). |
 | Rewrite / cite lines (`shorten line 2`, `summarize`) | API is called in **rewrite** or **lines** mode. The reply replaces the note or only the cited lines. |
 
-- **Soul** — always prepended to every request. Edit in **AI → Settings → Soul** (`Notes/Prompt/soul/Soul.md`) or add extra `.md` files there.
-- **Skills** — reusable prompts (folder `skills`); built-in **Summarize** (editable/deletable).
+- **Soul** — always prepended to every request. The default Soul defines the assistant identity, language matching (English/Hindi/Hinglish), question answering, document writing, fact-preserving editing, image-path safety and privacy rules. Edit it in **AI → Settings → Soul** (`Notes/Prompt/soul/Soul.md`) or add extra `.md` files there.
+- **Skills** — reusable prompts (folder `skills`). Built-in skills ship ready and are editable/deletable: **Summarize**, **Action items**, **Rewrite clearly**, **Draft reply**, **Translate Hindi**.
+- **Models manager** — **AI → Settings → Models** ships ready profiles for **ChatGPT** (OpenAI), **Gemini**, **Claude** (Anthropic), **Groq**, **NVIDIA NIM** and **Perplexity**. Click **Use** to activate one, or **Edit** to change its name, model ID, API key, base URL, context window, max output, thinking effort and image support. **+ Add model** creates any OpenAI-compatible, Anthropic or Gemini endpoint. Inside the editor, **Fetch models** loads live model IDs from the provider, the model dropdown filters as you type, and you can type a custom model ID and press **Save model**. The key is stored in `.env` and shown only masked; **Remove saved key** deletes it.
 - **Custom prompt** — **Enter** sends, **Ctrl+Enter** new line, unsent draft survives clicking outside.
 - Images are sent as **real pixels** (Gemini `inlineData` / OpenAI `image_url`); markdown `![name](img/file)` in the reply reloads the file in the note.
 - The status line shows exactly which provider/model answered, e.g. `Done via gemini/gemini-2.5-flash in 1204 ms (answer added below the note)`.
@@ -71,11 +73,14 @@ Keys live in `.env` at the project root (never committed). Manage them in **AI �
 | Provider | Env variable | Default model (Dec 2026) |
 | --- | --- | --- |
 | Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` (alts: `gemini-flash-lite-latest`, `gemini-2.0-flash`) |
+| Anthropic (Claude) | `ANTHROPIC_API_KEY` | `claude-sonnet-4-5` |
 | Groq | `GROQ_API_KEY` | `llama-3.1-8b-instant` |
 | NVIDIA NIM | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-lightning-30b-a3b` (alts: `z-ai/glm-5.3-flash`, `qwen/qwen4-35b-a3b`, `google/gemma-3-4b-it`) |
 | OpenAI | `OPENAI_API_KEY` | `gpt-4o-mini` |
 | Perplexity | `PERPLEXITY_API_KEY` | `sonar` |
-| Custom (OpenAI-compatible) | `CUSTOM_API_KEY` + base URL | set in Settings |
+| Custom (OpenAI-compatible) | `CUSTOM_API_KEY` + base URL, or a Models profile key (`MODEL_API_KEY`, `MODEL_API_KEY_2`, …) | set in Settings |
+
+Saved model profiles live in the app store (`%APPDATA%\ai-stickypad\`), with keys kept in `.env`. A profile can use any protocol listed above and overrides the legacy quick provider switch while active.
 
 Notes:
 - Extra keys: append `_2`, `_3`, `_4` (e.g. `GEMINI_API_KEY_2`).

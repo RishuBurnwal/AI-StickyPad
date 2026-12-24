@@ -26,77 +26,106 @@
   }
 
   /* ---- header ---------------------------------------------------------- */
+  /* Two-row chrome: an icon toolbar on top, then the note's own title bar
+     (name + pin + delete + drag grip). Buttons sit in small groups so the
+     toolbar reads as sections instead of a row of loose emoji. */
   header {
     -webkit-app-region: drag;
-    flex: 0 0 26px;
+    flex: 0 0 34px;
     display: flex;
     align-items: center;
-    gap: 1px;
-    padding: 0 3px 0 8px;
+    gap: 4px;
+    padding: 0 8px 0 6px;
     background: rgba(0, 0, 0, .06);
     border-bottom: 1px solid rgba(0, 0, 0, .07);
   }
-  /* Sits left of the drag grip so it keeps the same spot on every note, clear
-     of the formatting cluster on the right. */
-  #add {
-    font-size: 15px;
-    font-weight: 700;
-    color: rgba(0, 0, 0, .45);
+  .grp {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    padding: 2px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, .05);
+    border: 1px solid rgba(0, 0, 0, .05);
   }
-  #add:hover { background: #2b6ee0; color: #fff; }
-  .grip { flex: 1 1 auto; height: 100%; min-width: 2px; }
-  header button {
+  header button,
+  #titlebar button {
     -webkit-app-region: no-drag;
-    /* One row, always: buttons shrink instead of wrapping or clipping, so
-       every icon (incl. close) stays visible even on the smallest note. */
-    flex: 0 1 auto;
-    min-width: 13px;
-    width: 20px;
-    height: 20px;
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    padding: 0;
     overflow: hidden;
     border: 0;
-    border-radius: 4px;
+    border-radius: 6px;
     background: transparent;
-    color: rgba(0, 0, 0, .52);
-    font-size: 12px;
+    color: color-mix(in srgb, var(--ink) 58%, transparent);
+    font-family: inherit;
+    font-size: 13px;
     line-height: 1;
     cursor: pointer;
     display: grid;
     place-items: center;
   }
-  header button:hover { background: rgba(0, 0, 0, .12); color: rgba(0, 0, 0, .85); }
+  header button:hover,
+  #titlebar button:hover {
+    background: color-mix(in srgb, var(--ink) 13%, transparent);
+    color: color-mix(in srgb, var(--ink) 92%, transparent);
+  }
+  header button:disabled { opacity: .32; cursor: default; }
+  header button:disabled:hover { background: transparent; }
   header button.on,
   header button.press,
-  header button:active:not(:disabled) {
+  header button:active:not(:disabled),
+  #titlebar button.on {
     color: #1c60c8;
-    background: rgba(28, 96, 200, .28);
+    background: rgba(28, 96, 200, .24);
     box-shadow: inset 0 0 0 1px rgba(28, 96, 200, .45);
   }
-  header button.danger { color: #fff; background: #d0342c; }
-  /* Drag handle: topmost-right icon — drag it to move the note.
+  header button.danger, #titlebar button.danger { color: #fff; background: #d0342c; }
+  header svg, #titlebar svg {
+    width: 15px; height: 15px;
+    fill: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    pointer-events: none;
+  }
+  #add {
+    width: 26px;
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
+    color: color-mix(in srgb, var(--ink) 78%, transparent);
+  }
+  #add:hover { background: #2b6ee0; color: #fff; }
+  #ai { color: #b26b00; }
+  #ai:hover { color: #8a5200; }
+  #ai.on { color: #1c60c8; background: rgba(28, 96, 200, .24); }
+  #more { display: none; font-size: 16px; font-weight: 700; }
+  .grip { flex: 1 1 auto; height: 100%; min-width: 2px; }
+  /* Drag handle: last control on the title row — drag it to move the note.
      app-region is NOT inherited, so the drag must be set here explicitly. */
   #drag-handle {
-    flex: 0 1 auto;
-    min-width: 14px;
-    width: 18px;
-    height: 20px;
-    overflow: hidden;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 24px;
     -webkit-app-region: drag;
     display: grid;
     place-items: center;
-    color: rgba(0, 0, 0, .32);
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 1;
+    color: color-mix(in srgb, var(--ink) 36%, transparent);
     cursor: move;
     user-select: none;
-    border-radius: 4px;
+    border-radius: 5px;
   }
-  #drag-handle:hover { color: rgba(0, 0, 0, .7); background: rgba(0, 0, 0, .08); }
+  #drag-handle:hover { color: color-mix(in srgb, var(--ink) 72%, transparent); background: color-mix(in srgb, var(--ink) 10%, transparent); }
   /* Mic states must be unmistakable at a glance:
      starting = amber pulse, working = SOLID red with a white icon. */
   #mic.starting { color: #5a3c00; background: #ffb020; animation: pulse .8s ease-in-out infinite alternate; }
   #mic.on { color: #fff; background: #d0342c; }
+  /* Narrow notes: secondary tools fold into a "⋯" menu instead of getting
+     clipped or squashing every icon. */
+  @media (max-width: 322px) {
+    .wide-only { display: none !important; }
+    #more { display: grid; }
+  }
 
   /* ---- live dictation strip ---------------------------------------------- */
   /* An attached FOOTER pinned to the COMPLETE bottom of the note: full width,
@@ -146,7 +175,7 @@
   .pop {
     -webkit-app-region: no-drag;
     position: absolute;
-    top: 27px;
+    top: 68px;
     right: 4px;
     display: none;
     flex-direction: column;
@@ -159,6 +188,8 @@
     z-index: 9;
     color: #222;
     max-width: calc(100vw - 12px);
+    max-height: calc(100% - 74px);
+    overflow: auto;
   }
   .pop.open { display: flex; }
   .pop .row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
@@ -202,20 +233,25 @@
   .pop .mini.u { text-decoration: underline; }
   .pop .mini.s { text-decoration: line-through; }
 
-  /* ---- title ------------------------------------------------------------ */
-  /* Sits between the header and the text so the note reads as a titled note
-     rather than a page of loose typing. */
+  /* ---- title bar --------------------------------------------------------- */
+  /* The note's name lives on its own row with pin, delete and drag grip, like
+     a normal window title bar, so the toolbar above stays about editing. */
   #titlebar {
+    -webkit-app-region: drag;
     flex: 0 0 auto;
-    padding: 5px 11px 4px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 4px 4px 11px;
     background: rgba(0, 0, 0, .035);
     border-bottom: 1px solid rgba(0, 0, 0, .07);
   }
   #title {
     -webkit-app-region: no-drag;
+    flex: 1 1 auto;
+    min-width: 0;
     display: block;
-    width: 100%;
-    padding: 0;
+    padding: 2px 0;
     border: 0;
     outline: 0;
     background: transparent;
@@ -227,16 +263,73 @@
     user-select: text;
     cursor: text;
   }
-  #title::placeholder { color: rgba(0, 0, 0, .28); font-weight: 600; }
+  #title::placeholder { color: color-mix(in srgb, var(--ink) 30%, transparent); font-weight: 600; }
+  #close.armed { color: #fff; background: #d0342c; }
+  #close.armed svg { display: none; }
+  #close.armed::after { content: "?"; font-size: 13px; font-weight: 800; color: #fff; }
+  #close.locked:hover { color: #b26b00; background: color-mix(in srgb, #b26b00 14%, transparent); }
+  /* Small permanent marker on the default note's title row. */
+  #home-badge {
+    flex: 0 0 auto;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, #b26b00 16%, transparent);
+    color: #8a5200;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+  }
+  #home-badge[hidden] { display: none; }
+
+  /* ---- overflow menu (narrow notes) -------------------------------------- */
+  #more-pop {
+    -webkit-app-region: no-drag;
+    position: absolute;
+    z-index: 41;
+    top: 68px;
+    right: 4px;
+    width: min(210px, calc(100% - 8px));
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    background: rgba(30, 30, 34, .98);
+    border: 1px solid rgba(255, 255, 255, .16);
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  }
+  #more-pop[hidden] { display: none; }
+  #more-pop button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #edf0f4;
+    font-family: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  #more-pop button:hover { background: rgba(242, 193, 78, .18); color: #fff; }
+  #more-pop svg {
+    width: 14px; height: 14px; flex: 0 0 auto;
+    fill: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  }
 
   /* ---- AI prompt picker -------------------------------------------------- */
   #ai-pop {
     position: absolute;
     z-index: 40;
-    top: 28px;
+    top: 68px;
     right: 4px;
     width: min(300px, calc(100% - 12px));
-    max-height: calc(100% - 44px);
+    max-height: calc(100% - 74px);
     overflow: auto;
     background: rgba(30, 30, 34, .98);
     border: 1px solid rgba(255, 255, 255, .16);
@@ -533,26 +626,43 @@
 </head>
 <body>
   <header>
-    <button id="add" title="New note (Ctrl+Alt+M)">＋</button>
+    <button id="add" title="New note (Ctrl+Alt+M)" aria-label="New note"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <div class="grp">
+      <button id="bold" title="Bold (Ctrl+B)" aria-label="Bold">B</button>
+      <button id="format" title="Formatting &amp; highlight" aria-label="Formatting">Aa</button>
+      <button id="image" class="wide-only" title="Add a picture (or paste / drop one)" aria-label="Add a picture"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/></svg></button>
+      <button id="colors" class="wide-only" title="Note colour" aria-label="Note colour"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg></button>
+    </div>
+    <div class="grp">
+      <button id="timer" class="wide-only" title="Add a timer to this note" aria-label="Note timer"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg></button>
+      <button id="mic" title="Dictate into this note (offline Hindi / Hinglish / English)" aria-label="Dictate"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button id="save" class="wide-only" title="Save a copy (PDF, Markdown, JSON, HTML, text)" aria-label="Save a copy"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg></button>
+    </div>
+    <button id="ai" title="AI actions — run a saved prompt on this note" aria-label="AI actions"><svg viewBox="0 0 24 24"><path d="M12 2l2.2 6.2L20 10l-5.8 1.8L12 18l-2.2-6.2L4 10l5.8-1.8z" fill="currentColor" stroke="none"/></svg></button>
+    <div class="grp wide-only">
+      <button id="undo" title="Undo AI change" aria-label="Undo AI change" disabled><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      <button id="redo" title="Redo AI change" aria-label="Redo AI change" disabled><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    </div>
+    <button id="more" title="More actions" aria-label="More actions">⋯</button>
     <span class="grip"></span>
-    <button id="bold" title="Bold (Ctrl+B)">B</button>
-    <button id="format" title="Formatting &amp; highlight">Aa</button>
-    <button id="image" title="Add a picture (or just paste one)">🖼</button>
-    <button id="colors" title="Note colour">◍</button>
-    <button id="timer" title="Add a timer to this note">⏱</button>
-    <button id="mic" title="Dictate into this note (offline Hindi / Hinglish / English)">🎤</button>
-    <button id="save" title="Save a copy (PDF, Markdown, JSON, HTML, text)">💾</button>
-    <button id="ai" title="AI actions — run a saved prompt on this note">✦</button>
-    <button id="undo" title="Undo AI change" disabled>↶</button>
-    <button id="redo" title="Redo AI change" disabled>↷</button>
-    <button id="pin" title="Keep on top of other windows">📌</button>
-    <button id="close" title="Delete note">✕</button>
-    <span id="drag-handle" title="Drag to move this note">⠿</span>
   </header>
 
   <div id="titlebar">
     <input id="title" type="text" placeholder="Untitled" maxlength="200"
            title="Name this note — the saved file is named after it" />
+    <span id="home-badge" hidden title="This note always stays">Default</span>
+    <button id="pin" title="Keep on top of other windows" aria-label="Pin on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3z"/><path d="M12 14v6"/></svg></button>
+    <button id="close" title="Delete note" aria-label="Delete note"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <span id="drag-handle" title="Drag to move this note" aria-label="Drag to move"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg></span>
+  </div>
+
+  <div id="more-pop" hidden>
+    <button id="more-image" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/></svg> Add a picture</button>
+    <button id="more-colors" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg> Note colour</button>
+    <button id="more-timer" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg> Add a timer</button>
+    <button id="more-save" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg> Save a copy</button>
+    <button id="more-undo" type="button"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg> Undo AI change</button>
+    <button id="more-redo" type="button"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg> Redo AI change</button>
   </div>
 
   <!-- AI prompt picker: saved skills from the bar's AI window + custom -->
@@ -1229,6 +1339,7 @@
     $('format').classList.toggle('on', $('formatPop').classList.contains('open'));
     $('colors').classList.toggle('on', $('palette').classList.contains('open'));
     $('ai').classList.toggle('on', !$('ai-pop').hidden);
+    $('more').classList.toggle('on', !$('more-pop').hidden);
     try { $('bold').classList.toggle('on', document.queryCommandState('bold')); } catch (e) { /* ignore */ }
     $('format').setAttribute('aria-pressed', $('format').classList.contains('on') ? 'true' : 'false');
     $('colors').setAttribute('aria-pressed', $('colors').classList.contains('on') ? 'true' : 'false');
@@ -1240,6 +1351,7 @@
   const closePops = () => {
     pops.forEach((p) => p.classList.remove('open'));
     $('ai-pop').hidden = true;
+    $('more-pop').hidden = true;
     syncHeaderToggles();
   };
   const togglePop = (pop) => {
@@ -1254,8 +1366,33 @@
   document.addEventListener('mousedown', (e) => {
     if (e.target.closest('.pop') || e.target.closest('#colors') || e.target.closest('#format')) return;
     if (e.target.closest('#ai-pop') || e.target.closest('#ai')) return;
+    if (e.target.closest('#more-pop') || e.target.closest('#more')) return;
     closePops();
   });
+
+  // Narrow-note "⋯" menu: runs the same actions as the folded header buttons.
+  const moreMap = {
+    'more-image': 'image',
+    'more-colors': 'colors',
+    'more-timer': 'timer',
+    'more-save': 'save',
+    'more-undo': 'undo',
+    'more-redo': 'redo',
+  };
+  for (const [menuId, btnId] of Object.entries(moreMap)) {
+    $(menuId).onclick = (e) => {
+      e.stopPropagation();
+      closePops();
+      $(btnId).click();
+    };
+  }
+  $('more').onclick = (e) => {
+    e.stopPropagation();
+    const wasOpen = !$('more-pop').hidden;
+    closePops();
+    $('more-pop').hidden = wasOpen;
+    syncHeaderToggles();
+  };
   // BUG-009: Escape closes any open popover / the AI picker. Unsent custom
   // drafts survive (the box is hidden, not cleared) — same as click-outside.
   document.addEventListener('keydown', (e) => {
@@ -1340,20 +1477,32 @@
   // note. Deleted notes go to History, so this is recoverable either way.
   const closeBtn = $('close');
   let armed = false, armTimer = null;
-  closeBtn.onclick = () => {
+  const armDelete = () => {
     if (!text.innerText.trim() || armed) { saveBody(); window.api.send('note:delete'); return; }
     armed = true;
-    closeBtn.classList.add('danger');
-    closeBtn.textContent = '?';
+    closeBtn.classList.add('danger', 'armed');
     closeBtn.title = 'Click again to delete (it will go to History)';
     clearTimeout(armTimer);
     armTimer = setTimeout(() => {
       armed = false;
-      closeBtn.classList.remove('danger');
-      closeBtn.textContent = '✕';
+      closeBtn.classList.remove('danger', 'armed');
       closeBtn.title = 'Delete note';
     }, 3000);
   };
+  // The default note is permanent: show a badge and a lock in place of delete.
+  // The backend refuses the delete too, so no click path can remove it.
+  if (state.home) {
+    $('home-badge').hidden = false;
+    closeBtn.classList.add('locked');
+    closeBtn.title = 'Your default note — it cannot be deleted';
+    closeBtn.innerHTML = '<svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
+    closeBtn.onclick = () => showToast('This is your default note — it stays. Use ＋ to add another note.', true);
+  } else {
+    closeBtn.onclick = armDelete;
+  }
+  window.api.on('note:protected', () => {
+    showToast('This is your default note — it cannot be deleted.', true);
+  });
 
   // ---- this note's own timer -----------------------------------------------
   const strip = $('tstrip');

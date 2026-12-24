@@ -64,7 +64,11 @@
   }
   #tabs button {
     flex: 1;
-    padding: 8px 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 9px 0;
     border: none;
     background: transparent;
     color: rgba(255, 255, 255, .55);
@@ -72,8 +76,13 @@
     cursor: pointer;
     border-bottom: 2px solid transparent;
   }
-  #tabs button.active { color: #fff; border-bottom-color: #f2c14e; }
-  #tabs button:hover { color: #fff; }
+  #tabs button svg {
+    width: 13px; height: 13px;
+    fill: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  }
+  #tabs button.active { color: #fff; border-bottom-color: #f2c14e; background: rgba(242, 193, 78, .07); }
+  #tabs button:hover { color: #fff; background: rgba(255, 255, 255, .05); }
   /* Option pills (Dictation tab): the selected one is gold — unmistakable. */
   .opt {
     height: 28px;
@@ -236,6 +245,49 @@
   }
   .key-row button:hover { background: rgba(233, 78, 78, .3); color: #fff; }
 
+  /* ---- model manager ------------------------------------------------------ */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+  .model-row {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 7px 8px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .08);
+    margin-bottom: 6px; background: rgba(255, 255, 255, .03);
+  }
+  .model-row .name { font-size: 12px; color: #fff; font-weight: 700; }
+  .model-row .mid {
+    font-size: 10px; color: rgba(255, 255, 255, .55); font-family: Consolas, monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; flex: 1;
+  }
+  .model-row .badge-active {
+    background: #f2c14e; color: #23201a; border-radius: 4px; padding: 1px 5px;
+    font-weight: 700; font-size: 9px; letter-spacing: .04em;
+  }
+  .model-row .tags { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; font-size: 10px; color: rgba(255,255,255,.42); }
+  .model-row .badge-key { color: #7ec97e; }
+  .model-row .badge-nokey { color: #ffb86b; }
+  .model-row button {
+    border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px;
+    background: rgba(255, 255, 255, .06); color: #e6e6e6; cursor: pointer;
+    font-size: 11px; padding: 4px 7px; font-family: inherit;
+  }
+  .model-row button:hover { background: rgba(255, 255, 255, .14); }
+  .model-row button.use.active { border-color: #f2c14e; color: #ffd97a; background: rgba(242, 193, 78, .16); }
+  .model-row button.del:hover { background: rgba(233, 78, 78, .3); color: #fff; }
+  .model-pick {
+    /* In-flow (not floating): it pushes the buttons down instead of covering
+       them, so Save/Test stay clickable while the list is open. */
+    position: relative; width: 100%;
+    max-height: 170px; overflow-y: auto; background: #232328;
+    border: 1px solid rgba(255, 255, 255, .18); border-radius: 7px;
+    margin-top: 4px;
+  }
+  .model-pick button {
+    display: block; width: 100%; text-align: left; padding: 6px 8px;
+    border: none; background: transparent; color: #dfe3e8;
+    font-size: 11px; font-family: Consolas, monospace; cursor: pointer;
+  }
+  .model-pick button:hover, .model-pick button.hl { background: rgba(242, 193, 78, .2); color: #fff; }
+  .model-pick .none { padding: 6px 8px; font-size: 11px; color: rgba(255, 255, 255, .45); }
+
   #model-status {
     margin-top: 6px;
     font-size: 11px;
@@ -255,19 +307,21 @@
     <button id="close" title="Close">✕</button>
   </div>
 
-  <div id="tabs">
-    <button id="tab-prompts" class="active">Prompts</button>
-    <button id="tab-settings">Settings</button>
-    <button id="tab-speakers">Speakers</button>
-    <button id="tab-dictation">Dictation</button>
+  <div id="tabs" role="tablist" aria-label="AI window sections">
+    <button id="tab-prompts" class="active" role="tab" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M12 2l2.2 6.2L20 10l-5.8 1.8L12 18l-2.2-6.2L4 10l5.8-1.8z"/></svg>Prompts</button>
+    <button id="tab-settings" role="tab" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</button>
+    <button id="tab-speakers" role="tab" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 14.5A5.5 5.5 0 0 1 21 20"/></svg>Speakers</button>
+    <button id="tab-dictation" role="tab" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Dictation</button>
   </div>
 
   <!-- ============ PROMPTS ============ -->
   <div id="page-prompts" class="page show">
     <p class="hint">
-      Create reusable AI skills here — each one has a <b>folder</b> (e.g. <code>soul</code>, <code>skills</code>),
-      a <b>title</b> and a <b>prompt</b>. Files land in <b>Notes/Prompt/&lt;folder&gt;/&lt;title&gt;.md</b>
-      and show up under the <b>✦</b> button on every note.
+      <b>Soul</b> (folder <code>soul</code>) defines who the AI is on every request. <b>Skills</b>
+      (folder <code>skills</code>) are reusable one-click actions. Built-in skills ship ready:
+      Summarize, Action items, Rewrite clearly, Draft reply, Translate Hindi. Each entry has a
+      folder, title and prompt; files land in <b>Notes/Prompt/&lt;folder&gt;/&lt;title&gt;.md</b>
+      and show up under <b>✦</b> on every note.
     </p>
     <div id="prompt-list"></div>
     <div id="empty">No prompts yet — add your first one below.</div>
@@ -297,8 +351,90 @@
 
   <!-- ============ SETTINGS ============ -->
   <div id="page-settings" class="page">
+    <div class="card" id="models-card">
+      <h3>Models</h3>
+      <p class="hint">
+        Ready profiles: <b>ChatGPT</b> (OpenAI), <b>Gemini</b>, <b>Claude</b> (Anthropic),
+        <b>Groq</b>, <b>NVIDIA NIM</b>, <b>Perplexity</b>. Add any OpenAI-compatible,
+        Anthropic or Gemini model. <b>Use</b> makes one active; <b>Edit</b> changes name,
+        model ID, API key, limits and image support.
+      </p>
+      <div id="model-profile-list"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="pm-add" class="btn">+ Add model</button>
+      </div>
+
+      <div id="model-editor" style="display:none; margin-top:10px; border-top:1px solid rgba(255,255,255,.08); padding-top:10px">
+        <h3 id="pm-editor-title">Add model</h3>
+        <div class="grid2">
+          <div class="field">
+            <label for="pm-name">Name</label>
+            <input id="pm-name" type="text" maxlength="60" placeholder="e.g. ChatGPT" />
+          </div>
+          <div class="field">
+            <label for="pm-protocol">Protocol</label>
+            <select id="pm-protocol">
+              <option value="anthropic">anthropic (Messages)</option>
+              <option value="openai">openai (Chat Completions)</option>
+              <option value="gemini">gemini (Google REST)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="pm-base">Base URL</label>
+            <input id="pm-base" type="text" placeholder="https://api.example.com/v1" />
+          </div>
+          <div class="field">
+            <label for="pm-key">API Key</label>
+            <input id="pm-key" type="password" placeholder="sk-…" autocomplete="off" />
+            <div id="pm-key-status" class="hint" style="margin:3px 0 0"></div>
+          </div>
+          <div class="field">
+            <label for="pm-context">Context window (tokens)</label>
+            <input id="pm-context" type="number" min="0" placeholder="200000 (default)" />
+          </div>
+          <div class="field">
+            <label for="pm-maxout">Max output (tokens)</label>
+            <input id="pm-maxout" type="number" min="0" placeholder="32768 (default)" />
+          </div>
+          <div class="field">
+            <label for="pm-thinking">Thinking effort</label>
+            <select id="pm-thinking">
+              <option value="default">Default (low)</option>
+              <option value="off">Off</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Image input</label>
+            <label class="check" style="padding:4px 0">
+              <input id="pm-image" type="checkbox" /> Supported
+            </label>
+          </div>
+        </div>
+        <div class="field" style="position:relative">
+          <label for="pm-modelid">Model ID</label>
+          <div class="row">
+            <input id="pm-modelid" type="text" placeholder="Type to filter, or type a custom model ID" autocomplete="off" style="flex:1" />
+            <button id="pm-fetch" class="btn ghost">Fetch models</button>
+          </div>
+          <div id="pm-model-list" class="model-pick" hidden></div>
+          <div id="pm-fetch-status" class="hint" style="margin:4px 0 0"></div>
+        </div>
+        <div class="row" style="margin-top:8px; flex-wrap:wrap">
+          <button id="pm-save" class="btn">Save model</button>
+          <button id="pm-test" class="btn ghost">Test</button>
+          <button id="pm-cancel" class="btn ghost">Cancel</button>
+          <button id="pm-delkey" class="btn ghost">Remove saved key</button>
+        </div>
+        <div id="pm-status" class="hint" style="margin-top:6px"></div>
+      </div>
+    </div>
+
     <div class="card">
-      <h3>Model</h3>
+      <h3>Quick provider switch</h3>
+      <p class="hint">Shortcut for the built-in providers. Model profiles above are the full manager; using a quick provider clears the active profile.</p>
       <div class="field">
         <label for="s-provider">Provider</label>
         <select id="s-provider"></select>
@@ -367,7 +503,7 @@
       </p>
       <div class="field">
         <label for="soul-text">Soul prompt</label>
-        <textarea id="soul-text" maxlength="8000" placeholder="How the AI should behave on every note…" style="min-height:90px"></textarea>
+        <textarea id="soul-text" maxlength="8000" placeholder="Who the AI is, how it answers, how it writes and edits notes…" style="min-height:90px"></textarea>
       </div>
       <button id="soul-save" class="btn">Save soul</button>
       <div id="status-soul" style="margin-top:6px; font-size:11px"></div>
@@ -523,6 +659,14 @@
   let settings = null;
   let editingId = null;
   let armedId = null;
+  let profiles = [];
+  let editingProfileId = null;
+  let fetchedModels = [];
+  const PROTOCOL_BASE = {
+    openai: 'https://api.openai.com/v1',
+    anthropic: 'https://api.anthropic.com',
+    gemini: 'https://generativelanguage.googleapis.com',
+  };
 
   // ---- tabs ---------------------------------------------------------------
   function showPage(name) {
@@ -534,6 +678,9 @@
     $('tab-settings').classList.toggle('active', name === 'settings');
     $('tab-speakers').classList.toggle('active', name === 'speakers');
     $('tab-dictation').classList.toggle('active', name === 'dictation');
+    for (const id of ['tab-prompts', 'tab-settings', 'tab-speakers', 'tab-dictation']) {
+      $(id).setAttribute('aria-selected', $(id).classList.contains('active') ? 'true' : 'false');
+    }
     if (name === 'settings') loadSettings();
     if (name === 'speakers') loadSpeakers();
     if (name === 'dictation') loadDictation();
@@ -854,6 +1001,8 @@
       sel.appendChild(o);
     }
     sel.value = settings.provider;
+    profiles = res.models || [];
+    renderProfiles();
 
     const prov = providers.find((p) => p.id === settings.provider);
     $('s-model').value = settings.model || (prov ? prov.defaultModel : '');
@@ -910,6 +1059,261 @@
   }
 
   window.api.on('ai:keys-changed', () => { if ($('page-settings').classList.contains('show')) loadSettings(); });
+
+  // ---- model manager --------------------------------------------------------
+  function pmStatus(msg, cls) {
+    const el = $('pm-status');
+    el.textContent = msg || '';
+    el.className = cls || 'hint';
+    el.style.color = cls === 'err' ? '#ff8a8a' : cls === 'ok' ? '#7ec97e' : cls === 'busy' ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.45)';
+  }
+
+  function renderProfiles() {
+    const list = $('model-profile-list');
+    if (!list) return;
+    list.innerHTML = '';
+    for (const p of profiles) {
+      const row = document.createElement('div');
+      row.className = 'model-row';
+      row.dataset.id = p.id;
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = p.name;
+      row.appendChild(name);
+      if (p.active) {
+        const b = document.createElement('span');
+        b.className = 'badge-active';
+        b.textContent = 'ACTIVE';
+        row.appendChild(b);
+      }
+      const mid = document.createElement('span');
+      mid.className = 'mid';
+      mid.textContent = p.modelId;
+      mid.title = p.modelId;
+      row.appendChild(mid);
+
+      const use = document.createElement('button');
+      use.className = 'use' + (p.active ? ' active' : '');
+      use.textContent = p.active ? 'In use' : 'Use';
+      use.onclick = async () => {
+        const res = await window.api.invoke('ai:profiles:use', p.id);
+        if (!res || !res.ok) { setStatus('model-status', (res && res.message) || 'Could not select model.', 'err'); return; }
+        await loadSettings();
+        setStatus('model-status', `${p.name} is now the active model.`, 'ok');
+      };
+      const edit = document.createElement('button');
+      edit.textContent = 'Edit';
+      edit.title = 'Edit name, model ID, key and limits';
+      edit.onclick = () => openModelEditor(p);
+      row.append(use, edit);
+      if (!p.builtin) {
+        const del = document.createElement('button');
+        del.className = 'del';
+        del.textContent = '🗑';
+        del.title = 'Delete this custom model';
+        del.onclick = async () => {
+          const res = await window.api.invoke('ai:profiles:delete', p.id);
+          if (!res || !res.ok) { setStatus('model-status', (res && res.message) || 'Could not delete.', 'err'); return; }
+          profiles = res.models || [];
+          if (editingProfileId === p.id) closeModelEditor();
+          renderProfiles();
+          setStatus('model-status', `Deleted ${p.name}.`, 'ok');
+        };
+        row.appendChild(del);
+      }
+      const tags = document.createElement('div');
+      tags.className = 'tags';
+      const proto = document.createElement('span');
+      proto.textContent = p.protocol;
+      const key = document.createElement('span');
+      key.className = p.hasKey ? 'badge-key' : 'badge-nokey';
+      key.textContent = p.hasKey ? `Key saved (${p.keyMask})` : 'No key';
+      tags.append(proto, key);
+      if (p.contextWindow) {
+        const ctx = document.createElement('span');
+        ctx.textContent = `ctx ${p.contextWindow}`;
+        tags.appendChild(ctx);
+      }
+      if (p.maxOutput) {
+        const mo = document.createElement('span');
+        mo.textContent = `max ${p.maxOutput}`;
+        tags.appendChild(mo);
+      }
+      if (p.imageInput === false) {
+        const noimg = document.createElement('span');
+        noimg.textContent = 'no images';
+        tags.appendChild(noimg);
+      }
+      row.appendChild(tags);
+      list.appendChild(row);
+    }
+  }
+
+  function closeModelEditor() {
+    editingProfileId = null;
+    fetchedModels = [];
+    const ed = $('model-editor');
+    if (ed) ed.style.display = 'none';
+    const list = $('pm-model-list');
+    if (list) list.hidden = true;
+  }
+
+  function openModelEditor(p) {
+    editingProfileId = p ? p.id : null;
+    fetchedModels = [];
+    $('model-editor').style.display = '';
+    $('pm-editor-title').textContent = p ? `Edit model — ${p.name}` : 'Add model';
+    $('pm-name').value = p ? p.name : '';
+    $('pm-protocol').value = p ? p.protocol : 'openai';
+    $('pm-base').value = p ? p.baseUrl : PROTOCOL_BASE.openai;
+    $('pm-key').value = '';
+    $('pm-key').placeholder = p && p.hasKey ? 'paste a new key to change' : 'sk-…';
+    $('pm-key-status').textContent = p
+      ? (p.hasKey ? `Saved key: ${p.keyMask} (${p.keyCount}). Leave blank to keep it.` : 'No key saved yet — paste one here.')
+      : 'Paste a key now, or save the model and add a key later.';
+    $('pm-context').value = p && p.contextWindow ? p.contextWindow : '';
+    $('pm-maxout').value = p && p.maxOutput ? p.maxOutput : '';
+    $('pm-thinking').value = p ? (p.thinking || 'default') : 'default';
+    $('pm-image').checked = p ? p.imageInput !== false : true;
+    $('pm-modelid').value = p ? p.modelId : '';
+    $('pm-model-list').hidden = true;
+    $('pm-fetch-status').textContent = 'Press Fetch models to load live IDs, or type a custom model ID.';
+    $('pm-delkey').style.display = p && p.hasKey ? '' : 'none';
+    pmStatus('');
+    $('model-editor').scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderModelPick() {
+    const list = $('pm-model-list');
+    if (!list) return;
+    const q = $('pm-modelid').value.trim().toLowerCase();
+    list.innerHTML = '';
+    if (!fetchedModels.length) {
+      const d = document.createElement('div');
+      d.className = 'none';
+      d.textContent = 'No live list yet — press Fetch models, or type a custom model ID and save.';
+      list.appendChild(d);
+      list.hidden = false;
+      return;
+    }
+    const hits = fetchedModels.filter((m) => !q || m.toLowerCase().includes(q)).slice(0, 80);
+    if (!hits.length) {
+      const d = document.createElement('div');
+      d.className = 'none';
+      d.textContent = `No live match for "${q}" — you can still save this custom model ID.`;
+      list.appendChild(d);
+      list.hidden = false;
+      return;
+    }
+    for (const m of hits) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = m;
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => {
+        $('pm-modelid').value = m;
+        list.hidden = true;
+      };
+      list.appendChild(b);
+    }
+    list.hidden = false;
+  }
+
+  $('pm-add').onclick = () => openModelEditor(null);
+  $('pm-cancel').onclick = closeModelEditor;
+
+  $('pm-protocol').onchange = () => {
+    const cur = $('pm-base').value.trim().replace(/\/+$/, '');
+    if (!cur || Object.values(PROTOCOL_BASE).includes(cur)) {
+      $('pm-base').value = PROTOCOL_BASE[$('pm-protocol').value] || '';
+    }
+    fetchedModels = [];
+    $('pm-fetch-status').textContent = 'Press Fetch models to load live IDs, or type a custom model ID.';
+  };
+
+  $('pm-modelid').addEventListener('focus', renderModelPick);
+  $('pm-modelid').addEventListener('input', renderModelPick);
+  $('pm-modelid').addEventListener('blur', () => {
+    // Small delay: the list is in-flow, so hiding it on blur would move the
+    // Save button up before the click lands. Save hides the list itself.
+    setTimeout(() => { if ($('pm-model-list')) $('pm-model-list').hidden = true; }, 180);
+  });
+
+  $('pm-fetch').onclick = async () => {
+    $('pm-fetch-status').textContent = 'Fetching live models…';
+    const editing = editingProfileId ? profiles.find((p) => p.id === editingProfileId) : null;
+    const res = await window.api.invoke('ai:profiles:fetch', {
+      protocol: $('pm-protocol').value,
+      baseUrl: $('pm-base').value.trim(),
+      apiKey: $('pm-key').value.trim(),
+      keyEnv: editing ? (editing.keyEnv || '') : '',
+    });
+    if (!res || !res.ok) {
+      fetchedModels = [];
+      $('pm-fetch-status').textContent = `Fetch failed — ${(res && res.message) || 'unknown error'}`;
+      return;
+    }
+    fetchedModels = res.models || [];
+    $('pm-fetch-status').textContent = `${fetchedModels.length} live models fetched — type below to filter or click one.`;
+    $('pm-modelid').focus();
+    renderModelPick();
+  };
+
+  $('pm-save').onclick = async () => {
+    $('pm-model-list').hidden = true;
+    const editing = editingProfileId ? profiles.find((p) => p.id === editingProfileId) : null;
+    const payload = {
+      id: editingProfileId || '',
+      name: $('pm-name').value.trim(),
+      protocol: $('pm-protocol').value,
+      baseUrl: $('pm-base').value.trim(),
+      modelId: $('pm-modelid').value.trim(),
+      apiKey: $('pm-key').value.trim(),
+      contextWindow: $('pm-context').value ? Number($('pm-context').value) : 0,
+      maxOutput: $('pm-maxout').value ? Number($('pm-maxout').value) : 0,
+      thinking: $('pm-thinking').value,
+      imageInput: $('pm-image').checked,
+      keyEnv: editing ? (editing.keyEnv || '') : '',
+    };
+    const res = await window.api.invoke('ai:profiles:save', payload);
+    if (!res || !res.ok) {
+      pmStatus((res && res.message) || 'Could not save model.', 'err');
+      return;
+    }
+    profiles = res.models || profiles;
+    renderProfiles();
+    closeModelEditor();
+    setStatus('model-status', `Saved "${res.model.name}" (${res.model.modelId}). Press Use to make it active.`, 'ok');
+  };
+
+  $('pm-test').onclick = async () => {
+    pmStatus('Testing — sending one tiny request…', 'busy');
+    const editing = editingProfileId ? profiles.find((p) => p.id === editingProfileId) : null;
+    const res = await window.api.invoke('ai:profiles:test', {
+      id: editingProfileId || undefined,
+      name: $('pm-name').value.trim(),
+      protocol: $('pm-protocol').value,
+      baseUrl: $('pm-base').value.trim(),
+      modelId: $('pm-modelid').value.trim(),
+      apiKey: $('pm-key').value.trim(),
+      keyEnv: editing ? (editing.keyEnv || '') : '',
+      maxOutput: Number($('pm-maxout').value) || 4096,
+      imageInput: $('pm-image').checked,
+    });
+    if (res && res.ok) pmStatus(`LIVE — replied "${res.reply}" in ${res.latencyMs} ms`, 'ok');
+    else pmStatus(`NOT OK — ${(res && res.message) || 'unknown error'}`, 'err');
+  };
+
+  $('pm-delkey').onclick = async () => {
+    if (!editingProfileId) return;
+    const res = await window.api.invoke('ai:profiles:remove-key', editingProfileId);
+    if (!res || !res.ok) { pmStatus((res && res.message) || 'Could not remove key.', 'err'); return; }
+    profiles = res.models || [];
+    renderProfiles();
+    const p = profiles.find((x) => x.id === editingProfileId);
+    if (p) openModelEditor(p);
+    pmStatus('Saved key removed from .env.', 'ok');
+  };
 
   $('s-provider').onchange = () => {
     const provider = $('s-provider').value;

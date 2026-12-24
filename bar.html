@@ -10,25 +10,38 @@
     -webkit-app-region: drag;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 8px;
-    background: #1b1d21;
+    padding: 0 10px 0 8px;
+    background: #16181c;
     color: #e8eaed;
     font-family: "Segoe UI", system-ui, sans-serif;
     font-size: 12px;
     user-select: none;
-    border: 1px solid #34383f;
-    border-radius: 10px;
+    border: 1px solid #30343b;
+    border-radius: 12px;
   }
 
   button, input { -webkit-app-region: no-drag; font-family: inherit; }
+
+  /* ---- toolbar groups ---------------------------------------------------- */
+  /* Related actions sit inside one rounded panel, so the bar reads as four
+     small sections (notes, timer, tools, window) instead of one long row. */
+  .grp {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 9px;
+    background: #1e2126;
+    border: 1px solid #2c3037;
+  }
   .btn {
-    height: 30px;
-    padding: 0 10px;
-    border: 1px solid #3a3f47;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid transparent;
     border-radius: 7px;
-    background: #24272d;
-    color: #dfe3e8;
+    background: transparent;
+    color: #d9dde3;
     font-size: 12px;
     cursor: pointer;
     white-space: nowrap;
@@ -36,26 +49,34 @@
     align-items: center;
     gap: 5px;
   }
-  .btn:hover { background: #2e323a; border-color: #4a505a; }
+  .btn:hover { background: #2b3038; color: #fff; }
+  .btn svg {
+    width: 14px; height: 14px;
+    fill: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    flex: 0 0 auto; pointer-events: none;
+  }
   .btn.primary { background: #f2c14e; border-color: #f2c14e; color: #23201a; font-weight: 600; }
-  .btn.primary:hover { background: #ffd166; }
-  .btn.on { background: #2b6ee0; border-color: #2b6ee0; color: #fff; }
-  .btn.warn { background: #6d2f2f; border-color: #8a3a3a; color: #ffdede; }
+  .btn.primary:hover { background: #ffd166; border-color: #ffd166; }
+  .btn.on { background: rgba(43, 110, 224, .3); border-color: #3b7ae4; color: #fff; }
+  .btn.warn { color: #ffb4ab; }
+  .btn.warn:hover { background: #7a2e29; border-color: #a33c34; color: #fff; }
   .btn.help { font-weight: 700; font-size: 14px; color: #f2c14e; }
   .btn.help:hover, .btn.help.on { background: #f2c14e; border-color: #f2c14e; color: #23201a; }
-  .icon { width: 28px; padding: 0; justify-content: center; font-size: 13px; }
+  .btn.icon { width: 28px; padding: 0; justify-content: center; font-size: 13px; }
+  .btn.icon.ai { color: #f2c14e; }
+  .btn.icon.ai:hover { background: rgba(242, 193, 78, .18); color: #ffd97a; }
 
-  .sep { width: 1px; height: 30px; background: #34383f; flex: 0 0 auto; }
   .spacer { flex: 1 1 auto; height: 100%; }
 
   /* ---- timer ---- */
-  #timer { display: flex; align-items: center; gap: 5px; }
+  #timer { gap: 2px; }
   #clock {
     -webkit-app-region: no-drag;
-    min-width: 66px;
+    min-width: 56px;
     text-align: center;
     font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 19px;
+    font-size: 18px;
     font-variant-numeric: tabular-nums;
     letter-spacing: .5px;
     color: #f2c14e;
@@ -63,55 +84,69 @@
     padding: 2px 4px;
     border-radius: 6px;
   }
-  #clock:hover { background: #24272d; }
+  #clock:hover { background: #2b3038; }
   #clock.running { color: #7ee08a; }
   #clock.done { color: #ff7b6b; animation: pulse .7s ease-in-out infinite alternate; }
   @keyframes pulse { from { opacity: .35; } to { opacity: 1; } }
   #edit {
     display: none;
-    width: 62px;
-    height: 28px;
+    width: 58px;
+    height: 26px;
     text-align: center;
     background: #14161a;
     border: 1px solid #4a505a;
     border-radius: 6px;
     color: #f2c14e;
     font-family: Consolas, monospace;
-    font-size: 16px;
+    font-size: 15px;
   }
   .chip {
     -webkit-app-region: no-drag;
-    height: 24px;
-    min-width: 26px;
-    padding: 0 6px;
-    border: 1px solid #3a3f47;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid #343941;
     border-radius: 6px;
-    background: #24272d;
+    background: #23262c;
     color: #aeb4bd;
     font-size: 11px;
     cursor: pointer;
   }
   .chip:hover { background: #2e323a; color: #fff; }
+  #play .ic-pause { display: none; }
+  #play.running .ic-play { display: none; }
+  #play.running .ic-pause { display: inline; }
 
-  #count { color: #7b828c; font-size: 11px; min-width: 44px; }
+  #count {
+    height: 26px;
+    min-width: 46px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: #8b929c;
+    font-size: 11px;
+    text-align: center;
+    cursor: pointer;
+  }
+  #count:hover { background: #2b3038; color: #fff; }
 
   /* Drag grip: a visible handle at the bar's right end (app-region drag is
      NOT inherited - it must be set on the element itself). */
   #bar-grip {
     -webkit-app-region: drag;
     flex: 0 0 auto;
-    width: 18px;
-    height: 26px;
+    width: 16px;
+    height: 28px;
     display: grid;
     place-items: center;
     color: #6b7280;
-    font-size: 13px;
-    font-weight: 700;
     cursor: move;
     user-select: none;
     border-radius: 5px;
   }
-  #bar-grip:hover { color: #dfe3e8; background: #2e323a; }
+  #bar-grip svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  #bar-grip:hover { color: #dfe3e8; background: #2b3038; }
 
   /* ---- collapsed handle ---- */
   /* Collapsing shrinks the window itself; this pill is all that is left, so the
@@ -153,7 +188,7 @@
   }
   #pill:hover .note { background: #ffd166; }
 
-  #full { display: flex; align-items: center; gap: 6px; width: 100%; height: 100%; }
+  #full { display: flex; align-items: center; gap: 5px; width: 100%; height: 100%; }
   body.collapsed { gap: 0; padding: 0; justify-content: center; }
   body.collapsed #full { display: none; }
   body.collapsed #pill { display: flex; }
@@ -161,34 +196,68 @@
 </head>
 <body>
   <div id="full">
-    <button class="btn primary" id="new" title="New note (Ctrl+Alt+M)">＋ Note</button>
-    <button class="btn" id="hide" title="Hide / show all notes (Ctrl+Alt+H)">👁 Hide</button>
-    <button class="btn" id="through" title="Let clicks pass through notes to the app underneath (Ctrl+Alt+T)">🖱 Click‑thru</button>
-    <span id="count"></span>
-    <button class="btn icon" id="history" title="History — deleted notes you can restore">🗑</button>
-
-    <div class="sep"></div>
-
-    <div id="timer">
-      <span id="clock" title="Click to choose a duration">25:00</span>
-      <input id="edit" type="text" inputmode="numeric" />
-      <button class="chip" data-min="5">5</button>
-      <button class="chip" data-min="15">15</button>
-      <button class="chip" data-min="25">25</button>
-      <button class="btn icon" id="play" title="Start / pause">▶</button>
-      <button class="btn icon" id="reset" title="Reset">↺</button>
+    <div class="grp">
+      <button class="btn primary" id="new" title="New note (Ctrl+Alt+M)">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New note</span>
+      </button>
+      <button class="btn" id="hide" title="Hide / show all notes (Ctrl+Alt+H)">
+        <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span class="lbl">Hide</span>
+      </button>
+      <button class="btn" id="through" title="Let clicks pass through notes to the app underneath (Ctrl+Alt+T)">
+        <svg viewBox="0 0 24 24"><path d="M5 3l7 18 2.5-7.5L22 11z"/></svg>
+        <span>Click-thru</span>
+      </button>
+      <button id="count" title="Open notes — click to switch to any note"></button>
+      <button class="btn icon" id="history" title="History — deleted notes you can restore">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>
+      </button>
     </div>
 
-    <button class="btn icon" id="dict" title="Dictation & call settings — opens the AI window's Dictation tab">🎙</button>
-    <button class="btn icon" id="totop" title="Bring your current note to the top (does not pin it)">🔝</button>
-    <button class="btn icon" id="ai" title="AI actions (Ctrl+Alt+Y)" style="color:#f2c14e;font-weight:700;font-size:15px">✦</button>
+    <div id="timer" class="grp">
+      <span id="clock" title="Click to choose a duration">25:00</span>
+      <input id="edit" type="text" inputmode="numeric" />
+      <button class="chip" data-min="5" title="Start a 5 minute timer">5</button>
+      <button class="chip" data-min="15" title="Start a 15 minute timer">15</button>
+      <button class="chip" data-min="25" title="Start a 25 minute timer">25</button>
+      <button class="btn icon" id="play" title="Start / pause timer">
+        <span class="ic-play">▶</span><span class="ic-pause">❚❚</span>
+      </button>
+      <button class="btn icon" id="reset" title="Reset timer">
+        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v4h4"/></svg>
+      </button>
+    </div>
+
+    <div class="grp">
+      <button class="btn icon" id="dict" title="Dictation &amp; call settings — opens the Dictation tab">
+        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <button class="btn icon" id="totop" title="Bring your current note to the top (does not pin it)">
+        <svg viewBox="0 0 24 24"><path d="M12 20V5M5 12l7-7 7 7"/></svg>
+      </button>
+      <button class="btn icon ai" id="ai" title="AI actions — prompts, models &amp; settings (Ctrl+Alt+Y)">
+        <svg viewBox="0 0 24 24"><path d="M12 2l2.2 6.2L20 10l-5.8 1.8L12 18l-2.2-6.2L4 10l5.8-1.8z" fill="currentColor" stroke="none"/></svg>
+      </button>
+    </div>
+
     <span class="spacer"></span>
-    <div class="sep"></div>
-    <button class="btn icon help" id="help" title="Hotkeys &amp; cheat sheet (Ctrl+Alt+/)">?</button>
-    <button class="btn icon" id="collapse" title="Collapse to a small handle">❯</button>
-    <button class="btn icon" id="minimise" title="Hide the bar completely (Ctrl+Alt+B brings it back)">−</button>
-    <button class="btn icon warn" id="quit" title="Quit AI-StickyPad">✕</button>
-    <span id="bar-grip" title="Drag to move the bar">⠿</span>
+
+    <div class="grp">
+      <button class="btn icon help" id="help" title="Hotkeys &amp; cheat sheet (Ctrl+Alt+/)">?</button>
+      <button class="btn icon" id="collapse" title="Collapse to a small handle">
+        <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      <button class="btn icon" id="minimise" title="Hide the bar completely (Ctrl+Alt+B brings it back)">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+      </button>
+      <button class="btn icon warn" id="quit" title="Quit AI-StickyPad">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <span id="bar-grip" title="Drag to move the bar">
+      <svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg>
+    </span>
   </div>
 
   <button id="pill" title="Show the toolbar">
@@ -202,6 +271,7 @@
 
   // ---- notes -------------------------------------------------------------
   $('new').onclick = () => window.api.send('note:new');
+  $('count').onclick = () => window.api.send('notes:menu');
   $('hide').onclick = () => window.api.send('app:toggle-hide');
   $('through').onclick = () => window.api.send('app:toggle-clickthrough');
   $('history').onclick = () => window.api.send('app:toggle-history');
@@ -215,8 +285,8 @@
   window.api.on('collapsed', (on) => document.body.classList.toggle('collapsed', !!on));
 
   // ---- dictation settings ----------------------------------------------------
-  // The 🎙 button opens the AI window's Dictation tab (tabs + ✕ = back).
-  // The note's 🎤 is just on/off with whatever is selected there.
+  // The mic button opens the AI window's Dictation tab (tabs + close = back).
+  // The note's mic is just on/off with whatever is selected there.
   // Defaults: both sides + auto-detect.
   let dictSettings = { listener: 'both', language: 'auto' };
   $('dict').onclick = () => window.api.send('app:open-dict');
@@ -226,7 +296,7 @@
 
   window.api.on('state', (s) => {
     $('hide').classList.toggle('on', s.notesHidden);
-    $('hide').textContent = s.notesHidden ? '👁 Show' : '👁 Hide';
+    $('hide').querySelector('.lbl').textContent = s.notesHidden ? 'Show' : 'Hide';
     $('through').classList.toggle('on', s.clickThrough);
     $('help').classList.toggle('on', s.helpOpen);
     $('history').classList.toggle('on', s.historyOpen);
@@ -247,7 +317,7 @@
       clock.textContent = window.fmtTime(s.msLeft);
       clock.classList.toggle('running', s.running && !s.finished);
       clock.classList.toggle('done', s.finished);
-      $('play').textContent = s.running ? '❚❚' : '▶';
+      $('play').classList.toggle('running', s.running);
     },
     onDone: () => {
       window.beep();

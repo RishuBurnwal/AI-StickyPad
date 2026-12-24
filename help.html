@@ -21,27 +21,50 @@
 
   header {
     -webkit-app-region: drag;
-    flex: 0 0 40px;
+    flex: 0 0 42px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 8px 0 14px;
-    background: #23262b;
-    border-bottom: 1px solid #34383f;
+    gap: 9px;
+    padding: 0 8px 0 12px;
+    background: #191b20;
+    border-bottom: 1px solid #2c3037;
   }
+  header .logo {
+    width: 20px; height: 20px;
+    display: grid; place-items: center;
+    border-radius: 6px;
+    background: rgba(242, 193, 78, .14);
+    color: #f2c14e;
+  }
+  header .logo svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
   header h1 { font-size: 13px; font-weight: 600; letter-spacing: .2px; }
   header .spring { flex: 1 1 auto; height: 100%; }
   header button {
     -webkit-app-region: no-drag;
-    width: 26px; height: 26px;
-    border: 1px solid #3a3f47;
-    border-radius: 6px;
-    background: #24272d;
-    color: #dfe3e8;
+    width: 28px; height: 26px;
+    display: grid; place-items: center;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: #aeb4bd;
     cursor: pointer;
-    font-size: 12px;
   }
-  header button:hover { background: #6d2f2f; border-color: #8a3a3a; }
+  header button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  header button:hover { background: #6d2f2f; border-color: #8a3a3a; color: #ffdede; }
+
+  /* ---- section jump bar --------------------------------------------------- */
+  .jump { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 2px; }
+  .jump a {
+    padding: 3px 9px;
+    border-radius: 20px;
+    background: #24272d;
+    border: 1px solid #34383f;
+    color: #c8cdd4;
+    text-decoration: none;
+    font-size: 11px;
+  }
+  .jump a:hover, .jump a:focus-visible { background: #f2c14e; border-color: #f2c14e; color: #23201a; outline: none; }
+  h2[id] { scroll-margin-top: 8px; }
 
   main { flex: 1 1 auto; overflow-y: auto; padding: 4px 14px 16px; }
   main::-webkit-scrollbar { width: 9px; }
@@ -95,13 +118,26 @@
 </head>
 <body>
   <header>
+    <span class="logo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8v.5"/><path d="M12 17h.01"/></svg></span>
     <h1>AI-StickyPad — cheat sheet</h1>
     <span class="spring"></span>
-    <button id="close" title="Close (Esc)">✕</button>
+    <button id="close" title="Close (Esc)" aria-label="Close help"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
 
   <main tabindex="0">
-    <h2>Global hotkeys — work from inside any app</h2>
+    <nav class="jump" aria-label="Help sections">
+      <a href="#hotkeys">Hotkeys</a>
+      <a href="#note">On a note</a>
+      <a href="#saving">Saving &amp; history</a>
+      <a href="#ai">AI actions</a>
+      <a href="#dictation">Dictation</a>
+      <a href="#call">Call mode</a>
+      <a href="#bar">The bar</a>
+      <a href="#timers">Timers</a>
+      <a href="#through">Click-through</a>
+    </nav>
+
+    <h2 id="hotkeys">Global hotkeys — work from inside any app</h2>
     <table>
       <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>M</kbd></td><td>New note ("make")</td></tr>
       <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>H</kbd></td><td>Hide / show <b>all</b> notes</td></tr>
@@ -112,7 +148,7 @@
       <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>/</kbd></td><td>Open / close this cheat sheet</td></tr>
     </table>
 
-    <h2>On a note</h2>
+    <h2 id="note">On a note</h2>
     <table>
       <tr><td><span class="ico">＋</span></td><td>New note, cascaded off this one and the same size</td></tr>
       <tr><td>Title</td><td>Type one at the top of the note. The saved file is named after it — leave it blank and the first line of the text is used instead</td></tr>
@@ -129,9 +165,10 @@
       <tr><td><span class="ico">✦</span></td><td>AI actions — run a saved prompt on this note, or type a custom one. <b>↶ ↷</b> undo / redo any AI change</td></tr>
       <tr><td><span class="ico">📌</span></td><td>Pin. On = always above other windows. Off = behaves like a normal window</td></tr>
       <tr><td><span class="ico">✕</span></td><td>Delete. Click once to arm (turns red), click again to confirm — it goes to History, not away</td></tr>
+      <tr><td>Default note</td><td>Your first note has a <b>Default</b> badge and a lock. It always stays, cannot be deleted, and is not duplicated on restart. Press <b>＋</b> for a normal note you can delete</td></tr>
     </table>
 
-    <h2>Saving &amp; history</h2>
+    <h2 id="saving">Saving &amp; history</h2>
     <table>
       <tr><td>Saving</td><td>Automatic. Text, formatting, pictures, size, position, colour and timers all come back next launch</td></tr>
       <tr><td>Save a copy</td><td><span class="ico">💾</span> on a note, then pick the format. It lands in <b>Notes\saved\&lt;format&gt;\</b> next to the app, named after the note's title — never inside AppData</td></tr>
@@ -140,7 +177,7 @@
       <tr><td>Deleted a note?</td><td><span class="ico">🗑</span> on the bar or <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>D</kbd> — the last 200 deleted notes, with <b>Restore</b>. A readable copy of each is also kept in <b>Notes\history\</b></td></tr>
     </table>
 
-    <h2>AI actions</h2>
+    <h2 id="ai">AI actions</h2>
     <table>
       <tr><td><span class="ico">✦</span> on the bar</td><td>Opens the AI window: <b>Prompts</b> (create / edit / delete reusable skills by title + prompt) and <b>Settings</b></td></tr>
       <tr><td><span class="ico">✦</span> on a note</td><td>Lists your saved prompts plus <b>Custom prompt…</b> at the end. Picking one sends the prompt + the note's content to the AI and rewrites the note</td></tr>
@@ -150,7 +187,7 @@
       <tr><td>Keys</td><td>Multiple keys per provider — when one hits a rate limit the next is tried automatically. The count shows next to each provider. Keys live in <b>.env</b> next to the app and can be added / removed from the UI too</td></tr>
     </table>
 
-    <h2>Offline dictation 🎤</h2>
+    <h2 id="dictation">Offline dictation 🎤</h2>
     <table>
       <tr><td>What it is</td><td>Speech-to-text that runs <b>entirely on your machine</b> — no internet, no GPU, no cloud. Hindi, Hinglish (mixed Hindi + English) and English</td></tr>
       <tr><td>One-time setup</td><td><b>python stt\setup.py</b> (or option 4 in <b>main.py</b>). Downloads the speech model once (default <b>small</b> — the first size whose Devanagari Hindi is actually good); after that everything is offline</td></tr>
@@ -162,7 +199,7 @@
       <tr><td class="muted">Privacy</td><td class="muted">The microphone audio never leaves the process — transcription happens in a local Python engine beside the app</td></tr>
     </table>
 
-    <h2>Call mode 📞 (PU / SU speakers)</h2>
+    <h2 id="call">Call mode 📞 (PU / SU speakers)</h2>
     <table>
       <tr><td>What it does</td><td>Transcribes a <b>live call</b> (Zoom, Google Meet, WhatsApp) into a note: <b>PU</b> = you (the mic), <b>SU</b> = the far side (captured digitally from the speakers — perfect quality, no echo problem: the two never share a channel)</td></tr>
       <tr><td>Starting it</td><td>Open the bar's 🎙 → AI window → <b>Dictation tab</b> → Listener = <b>Both sides</b> (or Only speaker). Then 🎤 on a note starts it: <b>PU</b> = you (mic), <b>SU</b> = the call (speakers). Each line lands in the note with a coloured speaker label</td></tr>
@@ -171,13 +208,13 @@
       <tr><td class="muted">Privacy</td><td class="muted">Both channels are transcribed locally. Nothing is uploaded</td></tr>
     </table>
 
-    <h2>The bar in your way?</h2>
+    <h2 id="bar">The bar in your way?</h2>
     <table>
       <tr><td><span class="ico">❯</span></td><td>Collapse it to a small handle — click the handle to bring it back</td></tr>
       <tr><td><span class="ico">−</span></td><td>Hide it completely — <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>B</kbd> brings it back</td></tr>
     </table>
 
-    <h2>Timers</h2>
+    <h2 id="timers">Timers</h2>
     <table>
       <tr><td>Where</td><td>One on the control bar, plus an independent one on every note (<span class="ico">⏱</span>)</td></tr>
       <tr><td>Choose a time</td><td>Click the digits — a menu offers 1 min up to 2 hours. Picking one sets <i>and</i> starts it</td></tr>
@@ -189,7 +226,7 @@
       <tr><td class="muted">Accuracy</td><td class="muted">Timers run off a wall-clock deadline, so they survive being hidden, throttled, or a restart</td></tr>
     </table>
 
-    <h2>Click-through mode</h2>
+    <h2 id="through">Click-through mode</h2>
     <table>
       <tr><td>What it does</td><td>Notes stay fully visible on top, but the mouse passes <b>straight through</b> them into the app underneath</td></tr>
       <tr><td>Not the same as hiding</td><td>Nothing disappears — this is the "read my notes while I work" mode</td></tr>

@@ -21,30 +21,39 @@
 
   header {
     -webkit-app-region: drag;
-    flex: 0 0 40px;
+    flex: 0 0 42px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 8px 0 14px;
-    background: #23262b;
-    border-bottom: 1px solid #34383f;
+    gap: 9px;
+    padding: 0 8px 0 12px;
+    background: #191b20;
+    border-bottom: 1px solid #2c3037;
   }
+  header .logo {
+    width: 20px; height: 20px;
+    display: grid; place-items: center;
+    border-radius: 6px;
+    background: rgba(242, 193, 78, .14);
+    color: #f2c14e;
+  }
+  header .logo svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
   header h1 { font-size: 13px; font-weight: 600; }
   header .spring { flex: 1 1 auto; height: 100%; }
   header button {
     -webkit-app-region: no-drag;
     height: 26px;
-    padding: 0 8px;
-    border: 1px solid #3a3f47;
-    border-radius: 6px;
-    background: #24272d;
-    color: #dfe3e8;
+    padding: 0 9px;
+    border: 1px solid #34383f;
+    border-radius: 7px;
+    background: transparent;
+    color: #c8cdd4;
     cursor: pointer;
     font-size: 11px;
   }
-  header button:hover { background: #2e323a; }
-  header button.close { width: 26px; padding: 0; font-size: 12px; }
-  header button.close:hover { background: #6d2f2f; border-color: #8a3a3a; }
+  header button:hover { background: #2b3038; color: #fff; }
+  header button.close { width: 28px; padding: 0; display: grid; place-items: center; border-color: transparent; }
+  header button.close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  header button.close:hover { background: #6d2f2f; border-color: #8a3a3a; color: #ffdede; }
 
   main { flex: 1 1 auto; overflow-y: auto; padding: 8px; }
   main::-webkit-scrollbar { width: 9px; }
@@ -68,6 +77,16 @@
     border: 1px solid rgba(0, 0, 0, .35);
   }
   .body { flex: 1 1 auto; min-width: 0; }
+  .name {
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.35;
+    margin-bottom: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .preview {
     color: #dfe3e8;
     line-height: 1.4;
@@ -115,11 +134,12 @@
 </head>
 <body>
   <header>
+    <span class="logo"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4M12 7v5l3 2"/></svg></span>
     <h1>History</h1>
     <span class="pill" id="count"></span>
     <span class="spring"></span>
     <button id="clear" title="Permanently delete everything in history">Clear all</button>
-    <button class="close" id="close" title="Close (Esc)">✕</button>
+    <button class="close" id="close" title="Close (Esc)" aria-label="Close history"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
   <main id="list"></main>
 
@@ -179,7 +199,14 @@
       meta.textContent = `deleted ${when(e.deletedAt)}`
         + (images ? ` · ${images} picture${images > 1 ? 's' : ''}` : '');
 
-      body.append(preview, meta);
+      // The name makes a long list easy to scan; the preview stays below it.
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = (String(e.title || '').trim()
+        || plain.split('\n')[0]
+        || 'Untitled note').slice(0, 80);
+
+      body.append(name, preview, meta);
 
       const acts = document.createElement('div');
       acts.className = 'acts';

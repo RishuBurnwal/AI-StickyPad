@@ -13,7 +13,7 @@ const SEND = {
   bar: [
     'note:new', 'app:toggle-hide', 'app:toggle-clickthrough', 'app:toggle-history',
     'app:toggle-ai', 'app:toggle-help', 'app:hide-bar', 'app:quit',
-    'app:collapse-bar', 'app:open-dict', 'app:raise-active-note',
+    'app:collapse-bar', 'app:open-dict', 'app:raise-active-note', 'notes:menu',
     'timer:done', 'timer:pick',
   ],
   ai: [
@@ -30,6 +30,8 @@ const INVOKE = {
   ai: [
     'ai:prompts:folders', 'ai:prompts:list', 'ai:settings:get', 'ai:soul:get',
     'ai:soul:set', 'ai:keys:list', 'ai:models:fetch', 'ai:model:test',
+    'ai:profiles:list', 'ai:profiles:save', 'ai:profiles:delete',
+    'ai:profiles:use', 'ai:profiles:remove-key', 'ai:profiles:fetch', 'ai:profiles:test',
     'stt:settings:get', 'stt:speakers:get',
     'stt:install:status', 'stt:install',
   ],
@@ -39,7 +41,7 @@ const INVOKE = {
 
 const LISTEN = {
   note: [
-    'note:saved', 'note:focus-text', 'timer:set', 'timer:custom',
+    'note:saved', 'note:protected', 'note:focus-text', 'timer:set', 'timer:custom',
     'stt:state', 'stt:starting', 'stt:vad', 'stt:progress', 'stt:partial',
     'stt:chunk', 'stt:refine',
     'stt:final', 'stt:error', 'stt:stopped', 'stt:speakers-changed',
