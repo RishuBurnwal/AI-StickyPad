@@ -59,6 +59,13 @@
   main::-webkit-scrollbar { width: 9px; }
   main::-webkit-scrollbar-thumb { background: #3a3f47; border-radius: 5px; }
 
+  .hint {
+    font-size: 10px;
+    color: #7b828c;
+    line-height: 1.45;
+    padding: 2px 4px 8px;
+  }
+
   .item {
     display: flex;
     gap: 9px;
@@ -67,8 +74,14 @@
     background: #22262c;
     border: 1px solid #2e323a;
     border-radius: 8px;
+    cursor: pointer;
+    transition: border-color .12s ease, background .12s ease;
   }
-  .item:hover { border-color: #454b55; }
+  .item:hover { border-color: #5a6370; background: #262b32; }
+  .item.pinned { border-color: #8a6d2f; background: #27251d; }
+  .item.pinned:hover { border-color: #f2c14e; }
+  .item.home { border-color: #4b641a; background: #222a18; }
+  .item.home.pinned { border-color: #9cc23a; }
   .dot {
     flex: 0 0 auto;
     width: 13px; height: 13px;
@@ -78,15 +91,30 @@
   }
   .body { flex: 1 1 auto; min-width: 0; }
   .name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     color: #fff;
     font-size: 12px;
     font-weight: 700;
     line-height: 1.35;
     margin-bottom: 2px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
+  .name .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border-radius: 9px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .03em;
+    text-transform: uppercase;
+    background: #2e323a;
+    color: #aeb4bd;
+  }
+  .badge.pin { background: #5c4a1c; color: #ffd97a; }
+  .badge.home { background: #3c4f17; color: #c6ea6b; }
+  .badge.live { background: #1f3d6b; color: #9cc8ff; }
   .preview {
     color: #dfe3e8;
     line-height: 1.4;
@@ -96,10 +124,12 @@
     word-break: break-word;
   }
   .meta { margin-top: 4px; color: #7b828c; font-size: 11px; }
-  .acts { flex: 0 0 auto; display: flex; flex-direction: column; gap: 5px; }
+  .acts { flex: 0 0 auto; display: flex; flex-direction: column; gap: 5px; align-items: stretch; }
+  .acts .row2 { display: flex; gap: 5px; }
   .acts button {
+    flex: 1 1 auto;
     height: 24px;
-    padding: 0 9px;
+    padding: 0 8px;
     border: 1px solid #3a3f47;
     border-radius: 6px;
     background: #2a2e35;
@@ -109,18 +139,11 @@
     white-space: nowrap;
   }
   .acts button:hover { background: #343a42; }
-  .acts .restore:hover { background: #2b6ee0; border-color: #2b6ee0; color: #fff; }
+  .acts button:disabled { opacity: .3; cursor: default; }
+  .acts .open:hover { background: #2b6ee0; border-color: #2b6ee0; color: #fff; }
+  .acts .pin.on { background: #f2c14e; border-color: #f2c14e; color: #23201a; font-weight: 700; }
+  .acts .pin:hover { border-color: #f2c14e; }
   .acts .forget:hover { background: #6d2f2f; border-color: #8a3a3a; color: #ffdede; }
-
-  .pill {
-    display: inline-block;
-    margin-left: 6px;
-    padding: 1px 6px;
-    background: #2e323a;
-    border-radius: 9px;
-    font-size: 10px;
-    color: #aeb4bd;
-  }
 
   .empty-state {
     padding: 40px 24px;
@@ -135,9 +158,9 @@
   <header>
     <span class="logo"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4M12 7v5l3 2"/></svg></span>
     <h1>History</h1>
-    <span class="pill" id="count"></span>
+    <span class="badge" id="count"></span>
     <span class="spring"></span>
-    <button id="clear" title="Permanently delete everything in history">Clear all</button>
+    <button id="clear" title="Delete history notes — pinned notes and the default note are kept">Clear all</button>
     <button class="close" id="close" title="Close (Esc)" aria-label="Close history"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
   <main id="list"></main>
@@ -154,6 +177,7 @@
   });
 
   const when = (ms) => {
+    if (!ms) return '';
     const d = new Date(ms);
     const today = new Date();
     const sameDay = d.toDateString() === today.toDateString();
@@ -161,20 +185,34 @@
     return sameDay ? `today ${time}` : `${d.toLocaleDateString()} ${time}`;
   };
 
+  function openEntry(key) {
+    window.api.send('history:restore', key);
+    window.api.send('history:close');
+  }
+
   function render(entries) {
     count.textContent = entries.length ? `${entries.length}` : '';
     list.innerHTML = '';
 
     if (!entries.length) {
       list.innerHTML = '<div class="empty-state"><b>Nothing here yet</b>'
-        + 'Notes you delete land here so you can bring them back.<br>'
-        + 'Blank notes are skipped.</div>';
+        + 'Notes you cut land here automatically so you can open them again.<br>'
+        + 'Cut the default note too — it stays pinned here. Blank notes are skipped.</div>';
       return;
     }
 
-    for (const e of entries) {
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = 'Click any note to open it. Pin keeps it on top and protects it from Clear all. ↑ ↓ re-arrange.';
+    list.appendChild(hint);
+
+    entries.forEach((e, index) => {
+      const pinned = e.histPinned === true || (e.home === true && e.histPinned !== false);
+      const isHome = e.home === true || e.id === 'home';
       const item = document.createElement('div');
-      item.className = 'item';
+      item.className = 'item' + (pinned ? ' pinned' : '') + (isHome ? ' home' : '');
+      item.title = 'Click to open this note';
+      item.onclick = () => openEntry(e.key);
 
       const dot = document.createElement('span');
       dot.className = 'dot';
@@ -188,41 +226,81 @@
       const plain = String(e.text || '').trim();
       const typedTitle = String(e.title || '').trim();
       const images = (String(e.html || '').match(/<img\b/gi) || []).length;
-      // The heading already carries the title (or the first line), so the
-      // preview shows only the text below it — no repeated line.
       const below = typedTitle ? plain : plain.split('\n').slice(1).join('\n').trim();
       if (below) preview.textContent = below.slice(0, 220);
       else preview.remove();
 
       const meta = document.createElement('div');
       meta.className = 'meta';
-      meta.textContent = `deleted ${when(e.deletedAt)}`
-        + (images ? ` · ${images} picture${images > 1 ? 's' : ''}` : '');
+      const whenTxt = e.live ? 'default note · open' : (e.deletedAt ? `cut ${when(e.deletedAt)}` : 'default note');
+      meta.textContent = whenTxt + (images ? ` · ${images} picture${images > 1 ? 's' : ''}` : '');
 
       const name = document.createElement('div');
       name.className = 'name';
-      name.textContent = (typedTitle
-        || plain.split('\n')[0]
-        || 'Untitled note').slice(0, 80);
+      const nameTxt = document.createElement('span');
+      nameTxt.className = 'txt';
+      nameTxt.textContent = (typedTitle || plain.split('\n')[0] || 'Untitled note').slice(0, 80);
+      name.appendChild(nameTxt);
+      if (isHome) {
+        const b = document.createElement('span');
+        b.className = 'badge home';
+        b.textContent = 'Default';
+        name.appendChild(b);
+      }
+      if (e.live) {
+        const b = document.createElement('span');
+        b.className = 'badge live';
+        b.textContent = 'Open';
+        name.appendChild(b);
+      }
+      if (pinned) {
+        const b = document.createElement('span');
+        b.className = 'badge pin';
+        b.textContent = 'Pinned';
+        name.appendChild(b);
+      }
 
       body.append(name, ...(below ? [preview] : []), meta);
 
       const acts = document.createElement('div');
       acts.className = 'acts';
-      const restore = document.createElement('button');
-      restore.className = 'restore';
-      restore.textContent = 'Restore';
-      restore.onclick = () => window.api.send('history:restore', e.key);
+
+      const open = document.createElement('button');
+      open.className = 'open';
+      open.textContent = 'Open';
+      open.onclick = (ev) => { ev.stopPropagation(); openEntry(e.key); };
+
+      const pin = document.createElement('button');
+      pin.className = 'pin' + (pinned ? ' on' : '');
+      pin.textContent = pinned ? 'Unpin' : 'Pin';
+      pin.title = pinned ? 'Unpin — allow Clear all to delete it' : 'Pin to top (kept by Clear all)';
+      pin.onclick = (ev) => { ev.stopPropagation(); window.api.send('history:pin', { key: e.key, pin: !pinned }); };
+
+      const row2 = document.createElement('div');
+      row2.className = 'row2';
+      const up = document.createElement('button');
+      up.textContent = '↑';
+      up.title = 'Move up';
+      up.disabled = isHome || index === 0;
+      up.onclick = (ev) => { ev.stopPropagation(); window.api.send('history:move', { key: e.key, dir: -1 }); };
+      const down = document.createElement('button');
+      down.textContent = '↓';
+      down.title = 'Move down';
+      down.disabled = isHome || index === entries.length - 1;
+      down.onclick = (ev) => { ev.stopPropagation(); window.api.send('history:move', { key: e.key, dir: 1 }); };
+      row2.append(up, down);
+
       const forget = document.createElement('button');
       forget.className = 'forget';
       forget.textContent = 'Delete';
-      forget.title = 'Remove from history permanently';
-      forget.onclick = () => window.api.send('history:forget', e.key);
-      acts.append(restore, forget);
+      forget.title = 'Remove this entry from history permanently';
+      forget.onclick = (ev) => { ev.stopPropagation(); window.api.send('history:forget', e.key); };
+
+      acts.append(open, pin, row2, forget);
 
       item.append(dot, body, acts);
       list.appendChild(item);
-    }
+    });
   }
 
   render(await window.api.invoke('history:list'));

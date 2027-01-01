@@ -41,6 +41,8 @@ const noteWins = new Map();
 const noteData = new Map();
 /** Deleted notes, newest first - the "history" the user can restore from. */
 let archive = [];
+/** True once the user explicitly removed the default note's history entry. */
+let homeRemoved = false;
 let aiPrompts = [];
 let aiSettings = {
   provider: 'gemini',
@@ -163,7 +165,7 @@ const ARCHIVE_LIMIT = 200;
 // The default note is permanent: one fixed id, recreated on every launch if it
 // is missing, and never archived or closed by a delete request.
 const HOME_NOTE_ID = 'home';
-const WELCOME_TEXT = 'Welcome 👋\n\nThis is your default note. It stays here and cannot be deleted — press ＋ (or Ctrl+Alt+M) for a new note.\n\nForgot a hotkey? Press Ctrl+Alt+/ or click ? on the bar.\n\nCtrl+Alt+M  new note\nCtrl+Alt+H  hide / show all\nCtrl+Alt+T  click-through\nCtrl+Alt+B  show this bar\nCtrl+Alt+D  history (restore deleted)\n\nDrag the top strip to move.\nDrag any edge or the corner to resize.\n⏱ gives this note its own timer.\n＋ makes another note.';
+const WELCOME_TEXT = 'Welcome 👋\n\nThis is your default note. It is pinned at the top of History, so it is always one click away — press ＋ (or Ctrl+Alt+M) for a new note.\n\nForgot a hotkey? Press Ctrl+Alt+/ or click ? on the bar.\n\nCtrl+Alt+M  new note\nCtrl+Alt+H  hide / show all\nCtrl+Alt+T  click-through\nCtrl+Alt+B  show this bar\nCtrl+Alt+D  history (pinned & deleted notes)\n\nDrag the top strip to move.\nDrag any edge or the corner to resize.\n⏱ gives this note its own timer.\n＋ makes another note.';
 
 const ICON = path.join(__dirname, 'icon.ico');
 const storeFile = () => path.join(app.getPath('userData'), 'notes.json');
@@ -1372,6 +1374,7 @@ function noteJson(data) {
     text: data.text || '',
     html: data.html || '',
     color: data.color || null,
+    textColor: data.textColor || null,
     fontSize: data.fontSize || null,
     pinned: data.pinned !== false,
     savedAt: new Date().toISOString(),
@@ -1532,6 +1535,7 @@ function saveNow() {
     bar: barBounds,
     notes: [...noteData.values()],
     archive,
+    homeRemoved,
     aiPrompts,
     aiSettings,
     speakerRegistry,
@@ -1585,17 +1589,93 @@ function newId() {
   return `n${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
 }
 
-/** Move a deleted note into history. Blank notes aren't worth keeping. */
+/** The default note's history entry is recognised by id or flag. */
+function isHomeEntry(e) {
+  return !!e && (e.home === true || e.id === HOME_NOTE_ID);
+}
+
+/** Pinned history entries float to the top; default note is pinned by default. */
+function isHistPinned(e) {
+  if (!e) return false;
+  if (isHomeEntry(e)) return e.histPinned !== false;
+  return e.histPinned === true;
+}
+
+/** Display order: default note, then pinned notes, then the rest. */
+function historyView() {
+  const home = [];
+  const pinned = [];
+  const rest = [];
+  for (const e of archive) {
+    if (isHomeEntry(e) && isHistPinned(e)) home.push(e);
+    else if (isHistPinned(e)) pinned.push(e);
+    else rest.push(e);
+  }
+  return [...home, ...pinned, ...rest];
+}
+
+function normalizeHistory() {
+  archive = historyView();
+}
+
+/** Keep the default note's snapshot present in history while it is live. */
+function syncHomeHistory() {
+  if (homeRemoved) return;
+  const live = noteData.get(HOME_NOTE_ID);
+  if (!live) return;
+  const idx = archive.findIndex(isHomeEntry);
+  const prev = idx >= 0 ? archive[idx] : null;
+  const entry = {
+    ...live,
+    home: true,
+    key: 'home',
+    id: HOME_NOTE_ID,
+    histPinned: prev ? isHistPinned(prev) : true,
+    deletedAt: prev && prev.deletedAt ? prev.deletedAt : null,
+  };
+  if (idx >= 0) archive[idx] = entry;
+  else archive.unshift(entry);
+  normalizeHistory();
+  saveSoon();
+}
+
+function historyPayload() {
+  syncHomeHistory();
+  return historyView().map((e) => ({ ...e, live: noteData.has(e.id) }));
+}
+
+/** Move a deleted note into history. Blank normal notes aren't worth keeping. */
 function archiveNote(data) {
   if (!data) return;
-  if (data.id === HOME_NOTE_ID) return;
-  const hasText = String(data.text || '').trim().length > 0;
-  const hasImage = /<img\b/i.test(data.html || '');
-  if (!hasText && !hasImage) return;
+  const isHome = data.id === HOME_NOTE_ID;
+  if (!isHome) {
+    const hasText = String(data.text || '').trim().length > 0;
+    const hasImage = /<img\b/i.test(data.html || '');
+    if (!hasText && !hasImage) return;
+  }
 
-  const entry = { ...data, deletedAt: Date.now(), key: `${data.id}@${Date.now()}` };
-  archive.unshift(entry);
-  if (archive.length > ARCHIVE_LIMIT) archive.length = ARCHIVE_LIMIT;
+  const now = Date.now();
+  const entry = { ...data, home: isHome, deletedAt: now, key: isHome ? 'home' : `${data.id}@${now}` };
+  if (isHome) {
+    // One fixed history slot for the default note, pinned by default.
+    const prev = archive.find(isHomeEntry);
+    entry.histPinned = prev ? isHistPinned(prev) : true;
+    archive = archive.filter((e) => !isHomeEntry(e));
+    archive.unshift(entry);
+    homeRemoved = false;
+  } else {
+    archive.unshift(entry);
+  }
+  // Trim oldest unpinned entries first - pinned / default notes are never dropped.
+  while (archive.length > ARCHIVE_LIMIT) {
+    let victim = -1;
+    for (let i = archive.length - 1; i >= 0; i -= 1) {
+      if (!isHistPinned(archive[i]) && !isHomeEntry(archive[i])) { victim = i; break; }
+    }
+    if (victim < 0) break;
+    archive.splice(victim, 1);
+  }
+  normalizeHistory();
   // Also drop a readable copy in Notes/history, so the history survives outside
   // the app. archive[] stays the source of truth for Restore.
   writeHistoryFile(entry);
@@ -1604,10 +1684,60 @@ function archiveNote(data) {
 }
 
 function pushHistory() {
+  syncHomeHistory();
   if (historyWin && !historyWin.isDestroyed()) {
-    historyWin.webContents.send('history:changed', archive);
+    historyWin.webContents.send('history:changed', historyPayload());
   }
   pushState();
+}
+
+/** Pin/unpin a history entry. Pinning floats it to the top of the pinned group. */
+function setHistoryPin(key, pin) {
+  const e = archive.find((x) => x.key === key);
+  if (!e) return;
+  const next = typeof pin === 'boolean' ? pin : !isHistPinned(e);
+  if (next) {
+    e.histPinned = true;
+    e.histPinnedAt = Date.now();
+  } else {
+    e.histPinned = false;
+    delete e.histPinnedAt;
+  }
+  normalizeHistory();
+  if (next && !isHomeEntry(e)) {
+    const rest = archive.filter((x) => x !== e);
+    const homeCount = rest.filter((x) => isHomeEntry(x) && isHistPinned(x)).length;
+    rest.splice(homeCount, 0, e);
+    archive = rest;
+  }
+  saveSoon();
+  pushHistory();
+}
+
+/** Re-arrange a history entry (dir = -1 up, +1 down) inside its group. */
+function moveHistoryEntry(key, dir) {
+  const view = historyView();
+  const i = view.findIndex((x) => x.key === key);
+  if (i < 0) return;
+  const cur = view[i];
+  if (isHomeEntry(cur)) return; // default note stays fixed at the top
+  const pinned = isHistPinned(cur);
+  let j = i + dir;
+  while (j >= 0 && j < view.length) {
+    const cand = view[j];
+    if (isHomeEntry(cand) || isHistPinned(cand) !== pinned) { j += dir; continue; }
+    break;
+  }
+  if (j < 0 || j >= view.length) return;
+  [view[i], view[j]] = [view[j], view[i]];
+  archive = view;
+  saveSoon();
+  pushHistory();
+}
+
+function stripHistoryEntry(entry) {
+  const { deletedAt, key, histPinned, histPinnedAt, home, live, ...seed } = entry;
+  return seed;
 }
 
 /** Escape plain text from a v1 store into the rich-text body used from v2 on. */
@@ -1658,6 +1788,8 @@ function createNote(seed = {}, { focus = false } = {}) {
     // text so a file still gets a name the user recognises.
     title: typeof seed.title === 'string' ? seed.title : '',
     color: PALETTE.includes(seed.color) ? seed.color : PALETTE[0],
+    // Optional custom text colour. Empty = automatic ink based on background.
+    textColor: /^#[0-9a-f]{6}$/i.test(String(seed.textColor || '')) ? seed.textColor : '',
     fontSize: Math.min(28, Math.max(11, seed.fontSize || 14)),
     // Normal window by default: only a user-pinned note floats above apps.
     pinned: seed.pinned === true,
@@ -1721,44 +1853,29 @@ function createNote(seed = {}, { focus = false } = {}) {
   win.on('show', () => { if (noteData.get(data.id)?.pinned) keepOnTop(win); });
   win.on('blur', () => { if (noteData.get(data.id)?.pinned) keepOnTop(win); });
 
-  // The default note never closes on a delete request, and if it is closed by
-  // some other route its data stays saved so the next launch reopens it.
-  win.on('close', (e) => {
-    if (quitting || data.id !== HOME_NOTE_ID) return;
-    e.preventDefault();
-    saveSoon();
-    pushState();
-  });
-
   win.on('closed', () => {
     resizeAnchors.delete(win.id);
     // During a quit every window closes; that is not the user deleting notes.
     // Without this guard a Windows shutdown would archive and then erase them.
     if (quitting) return;
-    if (data.id === HOME_NOTE_ID) {
-      noteWins.delete(data.id);
-      saveSoon();
-      pushState();
-      return;
-    }
     const deleted = noteData.get(data.id);
-    archiveNote(deleted);
     noteWins.delete(data.id);
     noteData.delete(data.id);
-    // NEW-002 fix: the Notes/live/<id>/ directory was never cleaned up on note
-    // deletion, leaving an orphaned note.md + img/ subtree for every deleted note.
-    // Safe to remove after archiveNote() has already written the history copy.
+    // Closing the note that was dictating stops dictation — the mic cannot
+    // feed a window that no longer exists.
+    if (stt.activeNoteId === data.id) sttStop();
+    // Every cut note goes to history — the default note too (history keeps it
+    // pinned by default, so it is always one click away).
+    archiveNote(deleted);
+    // NEW-002 fix: clean up the Notes/live/<id>/ directory after archiving.
     if (deleted) {
       const liveDir = noteLiveDir(deleted);
       try { fs.rmSync(liveDir, { recursive: true, force: true }); } catch (err) {
         console.warn('[sticky] could not remove live dir:', liveDir, err.message);
       }
     }
-    // Closing the note that was dictating stops dictation — the mic cannot
-    // feed a window that no longer exists.
-    if (stt.activeNoteId === data.id) sttStop();
     saveSoon();
-    pushState();
+    pushHistory();
   });
 
   win.loadFile(path.join(__dirname, 'note.html'), { query: { id: data.id } });
@@ -3565,8 +3682,12 @@ ipcMain.on('note:patch', (event, patch) => {
   if (!d || !patch || typeof patch !== 'object') return;
 
   // Whitelist what a renderer may change; anything else is dropped.
-  for (const key of ['html', 'text', 'title', 'color', 'fontSize', 'pinned', 'timer']) {
+  for (const key of ['html', 'text', 'title', 'color', 'textColor', 'fontSize', 'pinned', 'timer']) {
     if (key in patch) d[key] = patch[key];
+  }
+  // Never let an arbitrary CSS value reach the --ink variable.
+  if ('textColor' in patch) {
+    d.textColor = /^#[0-9a-f]{6}$/i.test(String(patch.textColor || '')) ? patch.textColor : '';
   }
 
   // Keep the OS window title in sync with the note's own title — that's the
@@ -3591,12 +3712,8 @@ ipcMain.on('note:patch', (event, patch) => {
 });
 
 ipcMain.on('note:delete', (event) => {
-  const { id, win } = senderNote(event);
-  // The default note is permanent. Tell its window to explain instead.
-  if (id === HOME_NOTE_ID) {
-    if (win && !win.isDestroyed()) win.webContents.send('note:protected');
-    return;
-  }
+  const { win } = senderNote(event);
+  // Every note can be cut now; the default note stays saved in history.
   if (win && !win.isDestroyed()) win.close();
 });
 
@@ -3683,44 +3800,81 @@ ipcMain.on('app:collapse-bar', (_event, on) => setBarCollapsed(!!on));
 
 // ---- history --------------------------------------------------------------
 
-ipcMain.handle('history:list', () => archive);
+ipcMain.handle('history:list', () => historyPayload());
 
 ipcMain.on('history:close', () => {
   if (historyWin && !historyWin.isDestroyed()) historyWin.close();
 });
 
+// Clicking a history entry opens the note immediately. Regular entries leave
+// history; the default note stays pinned there permanently.
 ipcMain.on('history:restore', (_event, key) => {
   const idx = archive.findIndex((e) => e.key === key);
   if (idx < 0) return;
-  const [entry] = archive.splice(idx, 1);
-  const { deletedAt, key: _k, ...seed } = entry;
+  const entry = archive[idx];
+  const seed = stripHistoryEntry(entry);
+  if (isHomeEntry(entry)) {
+    homeRemoved = false;
+    if (noteWins.has(HOME_NOTE_ID)) {
+      raiseNote(HOME_NOTE_ID);
+      saveSoon(); pushHistory();
+      return;
+    }
+    createNote({ ...seed, id: HOME_NOTE_ID }, { focus: true });
+    syncHomeHistory();
+    saveSoon(); pushHistory();
+    return;
+  }
+  // Already live? Focus it instead of making a duplicate.
+  if (seed.id && noteWins.has(seed.id)) {
+    raiseNote(seed.id);
+    return;
+  }
+  archive.splice(idx, 1);
   // Reuse the original id only if nothing live is holding it.
   createNote(noteWins.has(seed.id) ? { ...seed, id: undefined } : seed, { focus: true });
   saveSoon();
   pushHistory();
 });
 
+ipcMain.on('history:pin', (_event, { key, pin } = {}) => setHistoryPin(key, pin));
+ipcMain.on('history:move', (_event, { key, dir } = {}) => moveHistoryEntry(key, Number(dir) || 0));
+
 ipcMain.on('history:forget', (_event, key) => {
-  const before = archive.length;
+  const victim = archive.find((e) => e.key === key);
+  if (!victim) return;
   archive = archive.filter((e) => e.key !== key);
-  if (archive.length !== before) { saveSoon(); pushHistory(); }
+  if (isHomeEntry(victim)) homeRemoved = true;
+  saveSoon();
+  pushHistory();
 });
 
 ipcMain.on('history:clear', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
+  const victims = archive.filter((e) => !isHistPinned(e) && !isHomeEntry(e));
+  if (!victims.length) {
+    await dialog.showMessageBox(win, {
+      type: 'info',
+      buttons: ['OK'],
+      title: 'Clear history',
+      message: 'Nothing to clear — every note in history is pinned or the default note.',
+    });
+    return;
+  }
   const { response } = await dialog.showMessageBox(win, {
     type: 'warning',
     buttons: ['Delete them', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
     title: 'Clear history',
-    message: `Permanently delete all ${archive.length} note(s) in history?`,
-    detail: 'This clears the list inside the app. Copies already written to the '
-      + 'Notes/history folder are left on disk, so nothing you can see in that '
+    message: `Permanently delete ${victims.length} note(s) in history?`,
+    detail: 'Pinned notes and the default note are kept. Copies already written to '
+      + 'the Notes/history folder are left on disk, so nothing you can see in that '
       + 'folder is deleted from here.',
   });
   if (response !== 0) return;
-  archive = [];
+  archive = archive.filter((e) => !victims.includes(e));
+  normalizeHistory();
   saveSoon();
   pushHistory();
 });
@@ -3996,6 +4150,8 @@ if (!app.requestSingleInstanceLock()) {
     const store = loadStore();
     clickThrough = false; // always start interactive; the saved flag is informational
     archive = Array.isArray(store.archive) ? store.archive : [];
+    homeRemoved = !!store.homeRemoved;
+    normalizeHistory();
     aiPrompts = Array.isArray(store.aiPrompts) ? store.aiPrompts : [];
     if (store.aiSettings && typeof store.aiSettings === 'object') aiSettings = { ...aiSettings, ...store.aiSettings };
     ensureModelProfiles();
@@ -4038,8 +4194,16 @@ if (!app.requestSingleInstanceLock()) {
       const i = others.findIndex((n) => String(n.text || '').startsWith('Welcome 👋'));
       if (i >= 0) home = { ...others.splice(i, 1)[0], id: HOME_NOTE_ID };
     }
-    createNote(home || { id: HOME_NOTE_ID, text: WELCOME_TEXT });
+    // The default note is pinned in History by default. If it was cut, it lives
+    // in History until clicked; if the user removed it there, it stays removed.
+    const inHistory = archive.some(isHomeEntry);
+    if (home) {
+      createNote(home);
+    } else if (!homeRemoved && !inHistory) {
+      createNote({ id: HOME_NOTE_ID, text: WELCOME_TEXT });
+    }
     others.forEach((n) => createNote(n));
+    syncHomeHistory();
 
     if (store.clickThrough) setClickThrough(true);
 

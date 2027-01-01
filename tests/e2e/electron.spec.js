@@ -31,10 +31,12 @@ test('journey: type, title, bold', async () => {
   await expect(ctx.note.locator('#title')).toHaveValue('PW Note');
 });
 
-test('journey: colour palette has 7 swatches', async () => {
+test('journey: colour palette has 7 presets + custom + random', async () => {
   await ctx.note.locator('#colors').click();
-  await expect(ctx.note.locator('#palette .swatch')).toHaveCount(7);
-  await ctx.note.locator('#palette .swatch').nth(1).click();
+  // 7 background presets + custom colour picker + random colours
+  await expect(ctx.note.locator('#paletteRow .swatch')).toHaveCount(9);
+  await expect(ctx.note.locator('#textColorRow .swatch')).toHaveCount(8);
+  await ctx.note.locator('#paletteRow .swatch').nth(1).click();
 });
 
 test('journey: format pop B I U S', async () => {

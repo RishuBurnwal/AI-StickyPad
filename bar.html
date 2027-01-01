@@ -210,8 +210,8 @@
         <span>Click-thru</span>
       </button>
       <button id="count" title="Open notes — click to switch to any note"></button>
-      <button class="btn icon" id="history" title="History — deleted notes you can restore">
-        <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>
+      <button class="btn icon" id="history" title="History — pinned &amp; cut notes">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4M12 7v5l3 2"/></svg>
       </button>
     </div>
 
@@ -301,8 +301,8 @@
     $('help').classList.toggle('on', s.helpOpen);
     $('history').classList.toggle('on', s.historyOpen);
     $('history').title = s.historyCount
-      ? `History — ${s.historyCount} deleted note(s) you can restore`
-      : 'History — deleted notes you can restore';
+      ? `History — ${s.historyCount} note(s), pin / re-arrange / open`
+      : 'History — pinned & cut notes';
     $('count').textContent = s.noteCount === 1 ? '1 note' : s.noteCount + ' notes';
     $('pillCount').textContent = s.noteCount || '';
     $('pillCount').style.display = s.noteCount ? 'block' : 'none';

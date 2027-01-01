@@ -29,3 +29,9 @@ memory/
 .ohmyagent/
 .claude/
 project-audit/
+
+.update-state.json
+*.update-tmp
+
+# electron-builder output (installer / portable EXE)
+output/

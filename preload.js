@@ -21,7 +21,7 @@ const SEND = {
     'ai:keys:add', 'ai:keys:remove', 'stt:settings:set', 'stt:speakers:set',
   ],
   help: ['app:close-help'],
-  history: ['history:close', 'history:clear', 'history:restore', 'history:forget'],
+  history: ['history:close', 'history:clear', 'history:restore', 'history:forget', 'history:pin', 'history:move'],
 };
 
 const INVOKE = {
