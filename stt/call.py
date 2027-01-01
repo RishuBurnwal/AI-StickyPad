@@ -119,10 +119,10 @@ class Channel:
         if state is None:
             return
         audio_ms = self.stream.buf.size * 1000.0 / SAMPLE_RATE
-        tail = self.stream.final_audio()
-        full = self.stream.full_audio()
-        if tail is not None or state["prev_text"] or audio_ms >= 400:
-            self.jobs.put(("final", self.ch, state, tail, audio_ms, self.language))
+        self.stream.final_audio()
+        full = self.stream.full_audio(max_s=MAX_UTTERANCE_S)
+        if state["prev_text"] or audio_ms >= 400:
+            self.jobs.put(("final", self.ch, state, full, audio_ms, self.language))
         if (self.refine_jobs is not None and full.size >= int(0.32 * SAMPLE_RATE)
                 and self.refine_jobs.qsize() < 3):
             self.refine_jobs.put(("refine", self.ch, state, full, self.language))
@@ -331,11 +331,14 @@ class CallSession:
                     raw = self.transcriber.transcribe(denoise(audio), lang, live=True)
                     self._emit_live(ch, state, self._apply_text(state, raw, lang))
                 elif kind == "final":
-                    _, ch, state, tail, audio_ms, lang = job
-                    if tail is not None and tail.size >= int(0.2 * SAMPLE_RATE):
-                        raw = self.transcriber.transcribe(denoise(tail), lang, live=True)
-                        self._emit_live(ch, state, self._apply_text(state, raw, lang))
+                    _, ch, state, full, audio_ms, lang = job
                     text = state["prev_text"]
+                    if full is not None and full.size >= int(0.2 * SAMPLE_RATE):
+                        raw = self.transcriber.transcribe(denoise(full), lang, live=True)
+                        clean = suppress_echo_text(fix_text(raw, lang), lang)
+                        if clean:
+                            text = clean
+                            state["prev_text"] = clean
                     if text or audio_ms >= 400:
                         self.emit({
                             "type": "final", "ch": ch, "utt": state["utt"],

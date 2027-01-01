@@ -173,26 +173,33 @@ python stt\setup.py --check
 
 Set `STT_PYTHON` if you have multiple Python installations and need to choose a specific interpreter.
 
-### Live chunk streaming
+### Live transcription & live typing
 
-Voice is processed while you speak using overlapping chunks:
+Voice is processed while you speak using overlapping chunks, with an
+OpenUltron-style provisional draft that is replaced in place and committed at
+pause:
 
 ```text
 microphone / loopback frames (16 kHz)
    │
    ├─ Silero VAD (speech start/end, 800 ms pause, 0.24 s preroll, 20 s max)
    │
-   ├─ ChunkStream: first cut ~0.7 s → 1.4 s window, 0.9 s step (0.5 s overlap)
+   ├─ ChunkStream: first cut ~0.4 s → 1.1 s window, 0.6 s step (0.5 s overlap)
    │
-   ├─ LIVE pass   : faster-whisper tiny → emits `chunk` + `partial` (text appears immediately)
-   ├─ FINAL pass  : remaining tail merged with previous chunks (exact + fuzzy overlap)
-   └─ REFINE pass : background faster-whisper small corrects the full utterance
+   ├─ LIVE pass   : faster-whisper live model → emits `chunk` delta + `partial` full draft
+   │                (note.html replaces the utterance's live block, never blind-appends)
+   ├─ FINAL pass  : whole utterance re-decoded at pause → replaces the draft with one clean sentence
+   └─ REFINE pass : background quality model corrects the same block if it differs
 ```
 
+- During speech the draft updates live; corrections rewrite earlier words in place, and only the fresh tail gets a short pending→solid fade
+- On pause/VAD end the full utterance is decoded once and replaces the draft; the final/refine HTML has no live-only spans
+- Undo is one entry per utterance, not per partial chunk
 - Auto language locks to `hi` or `en` from the first confident chunk; mixed Hindi/Hinglish prompts keep Hindi in Devanagari and English in Latin script
-- Event protocol: `stt:chunk`, `stt:final` and `stt:refine` forwarded through the preload allowlist to `note.html`
+- Event protocol: `stt:partial`, `stt:chunk`, `stt:final` and `stt:refine` forwarded through the preload allowlist to `note.html` (`stt:chunk` is a fallback when no `partial` follows)
 - Blocks are keyed `ch:utt` (channel + utterance), so microphone and system audio never overwrite each other
-- Tunables: `STT_LIVE_MODEL` (default `tiny`), `STT_MODEL` (default `small`), `STT_LIVE_WINDOW_S=1.4`, `STT_LIVE_STEP_S=0.9`, `STT_FIRST_CUT_S=0.7`, `STT_REFINE_MAX_S=15`
+- Tunables: `STT_LIVE_MODEL` (defaults to the selected model, so quality and live match), `STT_MODEL` (default `small`), `STT_LIVE_WINDOW_S=1.1`, `STT_LIVE_STEP_S=0.6`, `STT_FIRST_CUT_S=0.4`, `STT_REFINE_MAX_S=15`
+- Design notes from the OpenUltron reference: [`docs/OPENULTRON_LIVE_STT_NOTES.md`](docs/OPENULTRON_LIVE_STT_NOTES.md)
 
 ### Dictation
 

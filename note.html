@@ -1497,35 +1497,67 @@
     if (s && s.message && !sttLive.hidden) sttText.textContent = s.message;
   });
 
-  // Partial text shows in the dock status only. The editor gets the same
-  // words once as progressively revealed chunks — a second ghost draft below
-  // them duplicated every line while the user was still speaking.
-  let sttDraft = null;
-  window.api.on('stt:partial', (p) => {
-    const who = p && p.speaker ? `${p.speaker.label}: ` : '';
-    const spoken = ((p && p.text) || '');
-    if (spoken.trim()) sttText.textContent = (who + spoken).trim();
-  });
-
-  // Live chunked transcription: each utterance gets one block per channel.
-  // stt:chunk appends deltas while the person is still speaking, stt:final
-  // replaces the block with the fast final text, and stt:refine corrects
-  // that same block after the background quality pass.
+  // Live provisional transcription (OpenUltron-style live typing):
+  // stt:partial carries the FULL provisional sentence while the person is
+  // still speaking. The editor keeps ONE live block per utterance/channel and
+  // REPLACES its text as new snapshots arrive (never blind-appends deltas), so
+  // words grow and corrections land in place. On pause/VAD end stt:final
+  // replaces the draft with the clean whole-utterance decode, then stt:refine
+  // rewrites the same block only if the background quality pass differs.
   const sttBlocks = new Map();
+  let sttChunkTimer = null;
   function sttBlockKey(p) {
     return `${(p && p.ch) || 'mic'}:${p && p.utt != null ? p.utt : 'single'}`;
   }
-  function renderSttWords(blk, full, freshPart) {
+  function sttCleanText(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim();
+  }
+  function ensureSttBlock(p) {
+    const key = sttBlockKey(p);
+    let blk = sttBlocks.get(key);
+    if (blk) return blk;
+    pushUndo(text.innerHTML);   // one undo entry per utterance, not per chunk
+    const div = document.createElement('div');
+    let txt;
+    if (p && p.speaker) {
+      // Speaker label as a keyed span: renaming the speaker later updates
+      // every one of these at once (stt:speakers-changed), never one by one.
+      const lbl = document.createElement('span');
+      lbl.className = 'spk';
+      lbl.dataset.speaker = p.speaker.key;
+      lbl.style.background = p.speaker.color;
+      lbl.textContent = `${p.speaker.label}:`;
+      div.appendChild(lbl);
+      txt = document.createElement('span');
+      div.appendChild(txt);
+    } else {
+      txt = document.createElement('span');
+      div.appendChild(txt);
+    }
+    text.appendChild(div);
+    blk = { div, txt, text: '', final: false };
+    sttBlocks.set(key, blk);
+    if (sttBlocks.size > 120) sttBlocks.delete(sttBlocks.keys().next().value);
+    return blk;
+  }
+  function renderSttProvisional(blk, full, prev) {
     const el = blk.txt;
     el.textContent = '';
-    if (!freshPart) {
+    let fresh = full;
+    let prefix = '';
+    if (prev && full.startsWith(prev)) {
+      prefix = prev;
+      fresh = full.slice(prev.length);
+    }
+    if (!prefix) {
+      // The recognizer revised earlier words: redraw the whole draft.
       el.textContent = ' ' + full;
       return;
     }
-    const old = full.slice(0, Math.max(0, full.length - freshPart.length)).replace(/\s+$/, '');
-    el.appendChild(document.createTextNode(old ? ` ${old} ` : ' '));
+    el.appendChild(document.createTextNode(' ' + prefix));
+    if (!fresh) return;
     const words = [];
-    for (const tok of freshPart.split(/(\s+)/)) {
+    for (const tok of fresh.split(/(\s+)/)) {
       if (!tok) continue;
       if (/^\s+$/.test(tok)) {
         el.appendChild(document.createTextNode(' '));
@@ -1537,84 +1569,81 @@
       el.appendChild(span);
       words.push(span);
     }
-    const step = 170;   // ms per word ≈ relaxed speaking pace
     requestAnimationFrame(() => requestAnimationFrame(() => {
       words.forEach((span, i) => {
-        span.style.transitionDelay = `${i * step}ms`;
+        span.style.transitionDelay = `${Math.min(i, 6) * 35}ms`;
         span.classList.remove('pending');
       });
     }));
-    // Once every word is solid, collapse spans to plain text so saved note
-    // HTML stays clean (no live-only styling baked into the note).
-    const doneIn = words.length * step + 420;
+    // Collapse spans once solid so saved note HTML has no live-only styling.
     setTimeout(() => {
       if (el.isConnected && blk.text === full) el.textContent = ' ' + full;
-    }, doneIn);
+    }, Math.min(words.length, 6) * 35 + 420);
   }
-
-  function sttAppend(p, spoken, replace) {
-    const key = sttBlockKey(p);
-    let blk = sttBlocks.get(key);
-    if (!blk) {
-      const div = document.createElement('div');
-      let txt;
-      if (p && p.speaker) {
-        // Speaker label as a keyed span: renaming the speaker later updates
-        // every one of these at once (stt:speakers-changed), never one by one.
-        const lbl = document.createElement('span');
-        lbl.className = 'spk';
-        lbl.dataset.speaker = p.speaker.key;
-        lbl.style.background = p.speaker.color;
-        lbl.textContent = `${p.speaker.label}:`;
-        div.appendChild(lbl);
-        txt = document.createElement('span');
-        div.appendChild(txt);
-      } else {
-        txt = document.createElement('span');
-        div.appendChild(txt);
-      }
-      text.appendChild(div);
-      blk = { div, txt, text: '' };
-      sttBlocks.set(key, blk);
-      if (sttBlocks.size > 120) sttBlocks.delete(sttBlocks.keys().next().value);
-    }
+  function sttShowLive(p, full) {
+    const spoken = sttCleanText(full);
+    if (!spoken) return;
+    const blk = ensureSttBlock(p);
     const prev = blk.text || '';
-    const next = replace ? spoken : (prev ? `${prev} ${spoken}` : spoken);
-    blk.text = next;
-    renderSttWords(blk, next, replace ? '' : spoken);
+    blk.text = spoken;
+    blk.final = false;
+    renderSttProvisional(blk, spoken, prev);
     lastHtml = text.innerHTML;
     saveBody();
-    // Voice advances -> text moves downward; keep the newest line visible.
+    // Voice advances -> text moves downward; keep newest line visible.
     text.scrollTop = text.scrollHeight;
   }
-
-  window.api.on('stt:chunk', (p) => {
-    const spoken = ((p && p.text) || '').trim();
+  function sttCommit(p, full) {
+    const spoken = sttCleanText(full);
     if (!spoken) return;
-    if (sttDraft) { sttDraft.remove(); sttDraft = null; }
-    sttText.textContent = 'listening…';
-    const fresh = !sttBlocks.has(sttBlockKey(p));
-    if (fresh) pushUndo(text.innerHTML);
-    sttAppend(p, spoken, false);
+    const blk = ensureSttBlock(p);
+    blk.text = spoken;
+    blk.final = true;
+    blk.txt.textContent = ' ' + spoken;
+    lastHtml = text.innerHTML;
+    saveBody();
+    text.scrollTop = text.scrollHeight;
+  }
+  window.api.on('stt:partial', (p) => {
+    clearTimeout(sttChunkTimer);
+    sttChunkTimer = null;
+    const spoken = sttCleanText(p && p.text);
+    if (!spoken) return;
+    const who = p && p.speaker ? `${p.speaker.label}: ` : '';
+    sttText.textContent = (who + spoken).trim();
+    sttShowLive(p, spoken);
   });
-
-  window.api.on('stt:final', (p) => {
-    const spoken = ((p && p.text) || '').trim();
-    sttText.textContent = 'listening…';
-    if (sttDraft) { sttDraft.remove(); sttDraft = null; }
+  // Fallback for delta-only events: apply the delta only if no full partial
+  // snapshot follows immediately (the engine always sends both).
+  window.api.on('stt:chunk', (p) => {
+    const spoken = sttCleanText(p && p.text);
     if (!spoken) return;
-    const existing = p && p.utt != null && sttBlocks.has(sttBlockKey(p));
-    if (!existing) pushUndo(text.innerHTML);
-    sttAppend(p, spoken, true);
+    clearTimeout(sttChunkTimer);
+    sttChunkTimer = setTimeout(() => {
+      sttChunkTimer = null;
+      sttText.textContent = 'listening…';
+      const key = sttBlockKey(p);
+      const existing = sttBlocks.get(key);
+      const base = existing && !existing.final ? existing.text : '';
+      sttShowLive(p, base ? `${base} ${spoken}` : spoken);
+    }, 40);
+  });
+  window.api.on('stt:final', (p) => {
+    clearTimeout(sttChunkTimer);
+    sttChunkTimer = null;
+    const spoken = sttCleanText(p && p.text);
+    sttText.textContent = 'listening…';
+    if (!spoken) return;
+    sttCommit(p, spoken);
     showToast(`🎙 ${spoken.length > 44 ? `${spoken.slice(0, 44)}…` : spoken}`);
   });
-
   window.api.on('stt:refine', (p) => {
-    const spoken = ((p && p.text) || '').trim();
+    const spoken = sttCleanText(p && p.text);
     if (!spoken) return;
     const blk = sttBlocks.get(sttBlockKey(p));
     if (!blk) return;
     blk.text = spoken;
+    blk.final = true;
     blk.txt.textContent = ' ' + spoken;
     lastHtml = text.innerHTML;
     saveBody();

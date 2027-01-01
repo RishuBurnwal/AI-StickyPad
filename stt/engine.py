@@ -414,10 +414,14 @@ class Dictation:
         if state is None:
             return
         audio_ms = self.stream.buf.size * 1000.0 / SAMPLE_RATE
-        tail = self.stream.final_audio()
-        full = self.stream.full_audio()
-        if tail is not None or state["prev_text"] or audio_ms >= 400:
-            self._jobs.put(("final", state, tail, audio_ms, self.language))
+        # Mark the stream finished for bookkeeping, then hand the whole
+        # utterance to the final pass. Re-decoding it once gives a coherent
+        # sentence instead of accumulated overlapping chunk deltas (some of
+        # which are wrong on silence or on a boundary).
+        self.stream.final_audio()
+        full = self.stream.full_audio(max_s=MAX_UTTERANCE_S)
+        if state["prev_text"] or audio_ms >= 400:
+            self._jobs.put(("final", state, full, audio_ms, self.language))
         if full.size >= int(0.32 * SAMPLE_RATE) and self._refine_jobs.qsize() < 3:
             self._refine_jobs.put(("refine", state, full, self.language))
 
@@ -455,11 +459,14 @@ class Dictation:
                     raw = self.transcriber.transcribe(denoise(audio), lang, live=True)
                     self._emit_live_delta(state, self._apply_text(state, raw, lang))
                 elif kind == "final":
-                    _, state, tail, audio_ms, lang = job
-                    if tail is not None and tail.size >= int(0.2 * SAMPLE_RATE):
-                        raw = self.transcriber.transcribe(denoise(tail), lang, live=True)
-                        self._emit_live_delta(state, self._apply_text(state, raw, lang))
+                    _, state, full, audio_ms, lang = job
                     text = state["prev_text"]
+                    if full is not None and full.size >= int(0.2 * SAMPLE_RATE):
+                        raw = self.transcriber.transcribe(denoise(full), lang, live=True)
+                        clean = suppress_prompt_echo(fix_text(raw, lang), lang)
+                        if clean:
+                            text = clean
+                            state["prev_text"] = clean
                     if text or audio_ms >= 400:
                         self.emit({
                             "type": "final", "ch": "mic", "utt": state["utt"],
