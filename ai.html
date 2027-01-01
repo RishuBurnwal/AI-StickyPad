@@ -288,6 +288,56 @@
   .model-pick button:hover, .model-pick button.hl { background: rgba(242, 193, 78, .2); color: #fff; }
   .model-pick .none { padding: 6px 8px; font-size: 11px; color: rgba(255, 255, 255, .45); }
 
+  /* In-window dropdowns: native <select>/<datalist> popups are OS windows and
+     can open behind a frameless/transparent Electron window. These stay inside
+     the page, scroll normally and always render above the settings content. */
+  .combo { position: relative; width: 100%; }
+  .combo-btn {
+    width: 100%; min-height: 32px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 9px;
+    border: 1px solid rgba(255, 255, 255, .15);
+    border-radius: 7px;
+    background: #1f1f24;
+    color: #e8eaed;
+    font-family: inherit; font-size: 12px; text-align: left;
+    cursor: pointer; outline: none;
+  }
+  .combo-btn:hover, .combo-btn:focus { border-color: rgba(242, 193, 78, .55); }
+  .combo-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .combo-arrow { flex: 0 0 auto; font-size: 10px; color: rgba(255, 255, 255, .55); transition: transform .12s; }
+  .combo.open .combo-arrow { transform: rotate(180deg); }
+  .combo-menu {
+    /* Fixed to the viewport so the scrollable .page never clips the list and
+       it can never be painted behind settings content. */
+    position: fixed; z-index: 9999;
+    max-height: 220px; overflow-y: auto;
+    padding: 4px;
+    background: #232328;
+    border: 1px solid rgba(255, 255, 255, .2);
+    border-radius: 8px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .55);
+  }
+  .combo-menu[hidden] { display: none; }
+  .combo-item {
+    display: block; width: 100%; text-align: left;
+    padding: 7px 8px;
+    border: none; border-radius: 5px;
+    background: transparent; color: #dfe3e8;
+    font-family: inherit; font-size: 12px; line-height: 1.35;
+    white-space: normal; cursor: pointer;
+  }
+  .combo-item:hover { background: rgba(242, 193, 78, .18); color: #fff; }
+  .combo-item.sel { background: rgba(242, 193, 78, .24); color: #ffd97a; font-weight: 600; }
+  .combo-native {
+    position: absolute !important;
+    width: 1px !important; height: 1px !important;
+    opacity: 0 !important; pointer-events: none !important;
+    overflow: hidden !important; clip: rect(0 0 0 0) !important;
+  }
+  .suggest-wrap { width: 100%; }
+  .suggest-wrap input { width: 100%; }
+
   #model-status {
     margin-top: 6px;
     font-size: 11px;
@@ -672,6 +722,226 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
+
+  // ---- in-window dropdowns (select + datalist) -----------------------------
+  function closeAllCombos(except) {
+    document.querySelectorAll('.combo.open').forEach((c) => {
+      if (c === except) return;
+      c.classList.remove('open');
+      const menu = c.querySelector('.combo-menu');
+      if (menu) menu.hidden = true;
+      const b = c.querySelector('.combo-btn');
+      if (b) b.setAttribute('aria-expanded', 'false');
+    });
+  }
+  function closeAllSuggests() {
+    document.querySelectorAll('.suggest-wrap .combo-menu').forEach((m) => { m.hidden = true; });
+  }
+  /** Position a dropdown menu under its trigger, flipping above it when the
+   *  bottom of the window has no room. */
+  function placeComboMenu(menu, anchor) {
+    const r = anchor.getBoundingClientRect();
+    const margin = 8;
+    const below = window.innerHeight - r.bottom - margin - 4;
+    const above = r.top - margin - 4;
+    const openUp = below < 160 && above > below;
+    const maxH = Math.max(110, Math.min(220, openUp ? above : below));
+    const width = Math.min(Math.max(r.width, 120), window.innerWidth - 2 * margin);
+    const left = Math.max(margin, Math.min(r.left, window.innerWidth - width - margin));
+    menu.style.position = 'fixed';
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.width = Math.round(width) + 'px';
+    menu.style.maxHeight = Math.round(maxH) + 'px';
+    menu.style.right = 'auto';
+    if (openUp) {
+      menu.style.top = 'auto';
+      menu.style.bottom = Math.round(window.innerHeight - r.top + 4) + 'px';
+    } else {
+      menu.style.bottom = 'auto';
+      menu.style.top = Math.round(r.bottom + 4) + 'px';
+    }
+  }
+  window.addEventListener('resize', () => { closeAllCombos(); closeAllSuggests(); });
+  document.addEventListener('mousedown', (e) => {
+    const el = e.target && e.target.closest ? e.target : null;
+    if (!el || !el.closest('.combo')) closeAllCombos();
+    if (!el || !el.closest('.suggest-wrap')) closeAllSuggests();
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeAllCombos(); closeAllSuggests(); } });
+  window.addEventListener('blur', () => { closeAllCombos(); closeAllSuggests(); });
+
+  function upgradeSelect(sel) {
+    if (!sel || sel.dataset.comboReady === '1') return;
+    sel.dataset.comboReady = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'combo';
+    if (sel.style.flex) wrap.style.flex = sel.style.flex;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'combo-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    const labelEl = sel.id ? document.querySelector(`label[for="${sel.id}"]`) : null;
+    btn.setAttribute('aria-label', (labelEl && labelEl.textContent.trim()) || 'Select');
+    const label = document.createElement('span');
+    label.className = 'combo-label';
+    const arrow = document.createElement('span');
+    arrow.className = 'combo-arrow';
+    arrow.textContent = '▾';
+    btn.append(label, arrow);
+    const menu = document.createElement('div');
+    menu.className = 'combo-menu';
+    menu.hidden = true;
+    menu.setAttribute('role', 'listbox');
+    wrap.append(btn, menu);
+    sel.parentNode.insertBefore(wrap, sel.nextSibling);
+    sel.classList.add('combo-native');
+    sel.setAttribute('tabindex', '-1');
+    sel.setAttribute('aria-hidden', 'true');
+    let lastSig = '';
+    const sync = () => {
+      const opt = sel.options[sel.selectedIndex];
+      const text = opt ? opt.textContent : '—';
+      if (label.textContent !== text) label.textContent = text;
+      const sig = [...sel.options].map((o) => o.value + '\u0001' + o.textContent).join('\u0002') + '\u0003' + sel.value;
+      if (sig !== lastSig) {
+        lastSig = sig;
+        if (!menu.hidden) rebuild();
+      }
+    };
+    const close = () => {
+      wrap.classList.remove('open');
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    };
+    const rebuild = () => {
+      menu.innerHTML = '';
+      if (!sel.options.length) {
+        const none = document.createElement('div');
+        none.className = 'combo-item';
+        none.textContent = '—';
+        menu.appendChild(none);
+        return;
+      }
+      [...sel.options].forEach((opt) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'combo-item' + (opt.value === sel.value ? ' sel' : '');
+        item.textContent = opt.textContent;
+        item.onclick = (ev) => {
+          ev.stopPropagation();
+          if (sel.value !== opt.value) {
+            sel.value = opt.value;
+            sel.dispatchEvent(new Event('input', { bubbles: true }));
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          sync();
+          close();
+          btn.focus();
+        };
+        menu.appendChild(item);
+      });
+    };
+    const open = () => {
+      closeAllCombos(wrap);
+      closeAllSuggests();
+      sync();
+      rebuild();
+      placeComboMenu(menu, btn);
+      wrap.classList.add('open');
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      const cur = menu.querySelector('.combo-item.sel');
+      if (cur) cur.scrollIntoView({ block: 'nearest' });
+    };
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (menu.hidden) open(); else close();
+    };
+    sel.addEventListener('change', sync);
+    // External code can set sel.value without firing change; keep the label
+    // and an open menu in sync.
+    setInterval(sync, 250);
+    sync();
+  }
+  function upgradeAllSelects() {
+    document.querySelectorAll('select').forEach(upgradeSelect);
+  }
+  upgradeAllSelects();
+
+  function attachSuggest(input) {
+    if (!input || input.dataset.suggestReady === '1') return;
+    const listId = input.getAttribute('list');
+    if (!listId) return;
+    input.dataset.suggestReady = '1';
+    input.dataset.suggestId = listId;
+    // Remove the native list so its OS popup can never open behind the window;
+    // suggestions are rendered in-page below instead.
+    input.removeAttribute('list');
+    const wrap = document.createElement('div');
+    wrap.className = 'combo suggest-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const menu = document.createElement('div');
+    menu.className = 'combo-menu';
+    menu.hidden = true;
+    wrap.appendChild(menu);
+    const show = () => {
+      const dl = document.getElementById(input.dataset.suggestId || '');
+      if (!dl) { menu.hidden = true; return; }
+      const q = input.value.trim().toLowerCase();
+      const opts = [...dl.querySelectorAll('option')]
+        .map((o) => o.value)
+        .filter((v) => !q || v.toLowerCase().includes(q));
+      if (!opts.length) { menu.hidden = true; return; }
+      closeAllCombos();
+      menu.innerHTML = '';
+      opts.slice(0, 60).forEach((v) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'combo-item';
+        item.textContent = v;
+        item.onmousedown = (ev) => ev.preventDefault();
+        item.onclick = (ev) => {
+          ev.stopPropagation();
+          input.value = v;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          menu.hidden = true;
+          input.focus();
+        };
+        menu.appendChild(item);
+      });
+      placeComboMenu(menu, input);
+      menu.hidden = false;
+    };
+    input.addEventListener('focus', show);
+    input.addEventListener('input', show);
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') menu.hidden = true; });
+    input.addEventListener('blur', () => setTimeout(() => { menu.hidden = true; }, 120));
+    // Some code (Fetch models) adds a list attribute dynamically later.
+    new MutationObserver(() => {
+      if (input.hasAttribute('list')) {
+        input.dataset.suggestId = input.getAttribute('list');
+        input.removeAttribute('list');
+      }
+    }).observe(input, { attributes: true, attributeFilter: ['list'] });
+  }
+  document.querySelectorAll('input[list]').forEach(attachSuggest);
+  // Catch inputs that gain a list attribute later (Fetch models does this).
+  new MutationObserver((muts) => {
+    for (const m of muts) {
+      const el = m.target;
+      if (m.attributeName !== 'list' || !el || el.tagName !== 'INPUT' || !el.hasAttribute('list')) continue;
+      if (el.dataset.suggestReady === '1') {
+        el.dataset.suggestId = el.getAttribute('list');
+        el.removeAttribute('list');
+      } else {
+        attachSuggest(el);
+      }
+    }
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['list'] });
+
   let prompts = [];
   let providers = [];
   let settings = null;

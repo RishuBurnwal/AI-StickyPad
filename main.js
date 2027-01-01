@@ -319,19 +319,8 @@ function enforceTop() {
   if (resizeAnchors.size) return;
   if (bar && !barHidden) reviveIfStolen(bar);
   else keepOnTop(bar);
-  // Overlays: only fight Show Desktop (minimized). A user-hidden AI/help
-  // window must stay hidden — do not reviveIfStolen() them every 400 ms.
-  const overlayTop = (w) => {
-    if (!w || w.isDestroyed()) return;
-    try {
-      if (w.isMinimized()) reviveIfStolen(w);
-      else if (w.isVisible()) keepOnTop(w);
-    } catch (err) { /* ignore */ }
-  };
-  overlayTop(help);
-  overlayTop(historyWin);
-  overlayTop(recycleWin);
-  overlayTop(aiWin);
+  // Settings pages (History / Recycle Bin / Help / AI) are normal windows:
+  // never raised here, so other apps can sit above them like any desktop app.
   // Pinned notes float; UNPINNED notes are normal windows — the user must be
   // able to put them behind other apps, so they are never raised here.
   if (!notesHidden) {
@@ -2159,6 +2148,80 @@ function createBar(saved, collapsed) {
 // History (closed notes) + Recycle Bin + AI/Help overlays
 // ---------------------------------------------------------------------------
 
+/** Place a settings panel right beside the bar (below it, or above it when the
+ *  bar sits near the bottom of the screen) and keep it inside the work area. */
+function panelBoundsNearBar(width, maxHeight, { align = 'left' } = {}) {
+  const anchor = bar && !bar.isDestroyed() ? bar.getBounds() : screen.getPrimaryDisplay().workArea;
+  const area = screen.getDisplayMatching(anchor).workArea;
+  const gap = 12;
+  const margin = 10;
+  const topLimit = area.y + margin;
+  const bottomLimit = area.y + area.height - margin;
+  const bottomY = anchor.y + (anchor.height || 0) + gap;
+  const spaceBelow = bottomLimit - bottomY;
+  const spaceAbove = anchor.y - gap - topLimit;
+  const minUseful = 260;
+  let height = Math.min(maxHeight, area.height - 2 * margin);
+  let y;
+  const fitsBelow = spaceBelow >= Math.min(height, minUseful);
+  const fitsAbove = spaceAbove >= Math.min(height, minUseful);
+  if (fitsBelow && (!fitsAbove || spaceBelow >= spaceAbove)) {
+    height = Math.min(height, spaceBelow);
+    y = bottomY;
+  } else if (fitsAbove) {
+    height = Math.min(height, spaceAbove);
+    y = anchor.y - gap - height;
+  } else if (spaceBelow >= spaceAbove) {
+    height = Math.min(height, Math.max(spaceBelow, minUseful));
+    y = bottomY;
+  } else {
+    height = Math.min(height, Math.max(spaceAbove, minUseful));
+    y = anchor.y - gap - height;
+  }
+  height = Math.max(Math.min(height, area.height - 2 * margin), Math.min(minUseful, area.height - 2 * margin));
+  y = Math.min(Math.max(y, topLimit), bottomLimit - height);
+  let x = align === 'center'
+    ? anchor.x + ((anchor.width || 0) - width) / 2
+    : anchor.x;
+  x = Math.min(Math.max(x, area.x + margin), area.x + area.width - width - margin);
+  return { x: Math.round(x), y: Math.round(y), width, height: Math.round(height) };
+}
+
+/** True when focus moved to one of our own windows (bar / note / another panel).
+ *  When another application takes focus the settings window simply stays open
+ *  behind it, like a normal desktop window. */
+function focusIsOwnWindow(win) {
+  const f = BrowserWindow.getFocusedWindow();
+  if (!f || f === win || f.isDestroyed()) return false;
+  if (f === bar || f === historyWin || f === recycleWin || f === help || f === aiWin) return true;
+  for (const w of noteWins.values()) if (w === f) return true;
+  return false;
+}
+
+/** Normal-window blur: dismiss only when focus moves to another app window. */
+function attachSettingsBlur(win, onDismiss) {
+  win.on('blur', () => {
+    win.__blurAt = Date.now();
+    setTimeout(() => {
+      if (quitting || modalDialogOpen) return;
+      if (!win || win.isDestroyed() || win.isFocused() || !win.isVisible()) return;
+      if (!focusIsOwnWindow(win)) return;
+      onDismiss();
+    }, 120);
+  });
+}
+
+function wasJustBlurred(win) {
+  return !!win && (Date.now() - (win.__blurAt || 0)) < 350;
+}
+
+function bringPanelFront(win) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 /** Only one overlay/settings window may be open at a time. */
 function closeOtherPanels(except) {
   if (except !== 'history' && historyWin && !historyWin.isDestroyed()) historyWin.close();
@@ -2169,33 +2232,23 @@ function closeOtherPanels(except) {
 
 function toggleHistory() {
   if (historyWin && !historyWin.isDestroyed()) {
-    historyWin.close();
+    if (historyWin.isFocused() || wasJustBlurred(historyWin)) historyWin.close();
+    else bringPanelFront(historyWin);
     return;
   }
   closeOtherPanels('history');
 
-  const anchor = bar && !bar.isDestroyed() ? bar.getBounds() : screen.getPrimaryDisplay().workArea;
-  const area = screen.getDisplayMatching(anchor).workArea;
   const width = 430;
-  const height = Math.min(560, area.height - 40);
-
-  let y = anchor.y + (anchor.height || 0) + 12;
-  if (y + height > area.y + area.height - 10) y = anchor.y - height - 12;
-  y = Math.min(Math.max(y, area.y + 10), area.y + area.height - height - 10);
-  const x = Math.min(Math.max(anchor.x, area.x + 10), area.x + area.width - width - 10);
-
+  const bounds = panelBoundsNearBar(width, 560, { align: 'left' });
   historyWin = new BrowserWindow({
-    width,
-    height,
-    x: Math.round(x),
-    y: Math.round(y),
+    ...bounds,
     minWidth: 320,
     minHeight: 240,
     frame: false,
     resizable: true,
     maximizable: false,
-    minimizable: false,
-    skipTaskbar: true,
+    minimizable: true,
+    skipTaskbar: false,
     show: false,
     backgroundColor: '#1b1d21',
     icon: ICON,
@@ -2208,55 +2261,35 @@ function toggleHistory() {
     },
   });
 
-  keepOnTop(historyWin);
-  bindStayVisible(historyWin, () => !quitting && historyWin && !historyWin.isDestroyed(), { onHide: false });
   historyWin.loadFile(path.join(__dirname, 'history.html'));
   historyWin.once('ready-to-show', () => {
     historyWin.show();
-    keepOnTop(historyWin);
     historyWin.focus();
   });
-  historyWin.on('show', () => keepOnTop(historyWin));
-  historyWin.on('blur', () => {
-    // Clicking anywhere outside this settings page dismisses it.
-    setTimeout(() => {
-      if (quitting || modalDialogOpen) return;
-      if (!historyWin || historyWin.isDestroyed()) return;
-      if (!historyWin.isFocused()) historyWin.close();
-    }, 100);
-  });
+  attachSettingsBlur(historyWin, () => historyWin.close());
   historyWin.on('closed', () => { historyWin = null; pushState(); });
   pushState();
 }
 
 function toggleRecycleBin() {
   if (recycleWin && !recycleWin.isDestroyed()) {
-    recycleWin.close();
+    if (recycleWin.isFocused() || wasJustBlurred(recycleWin)) recycleWin.close();
+    else bringPanelFront(recycleWin);
     return;
   }
   closeOtherPanels('recycle');
 
-  const anchor = bar && !bar.isDestroyed() ? bar.getBounds() : screen.getPrimaryDisplay().workArea;
-  const area = screen.getDisplayMatching(anchor).workArea;
   const width = 430;
-  const height = Math.min(560, area.height - 40);
-  let y = anchor.y + (anchor.height || 0) + 12;
-  if (y + height > area.y + area.height - 10) y = anchor.y - height - 12;
-  y = Math.min(Math.max(y, area.y + 10), area.y + area.height - height - 10);
-  const x = Math.min(Math.max(anchor.x, area.x + 10), area.x + area.width - width - 10);
-
+  const bounds = panelBoundsNearBar(width, 560, { align: 'left' });
   recycleWin = new BrowserWindow({
-    width,
-    height,
-    x: Math.round(x),
-    y: Math.round(y),
+    ...bounds,
     minWidth: 320,
     minHeight: 240,
     frame: false,
     resizable: true,
     maximizable: false,
-    minimizable: false,
-    skipTaskbar: true,
+    minimizable: true,
+    skipTaskbar: false,
     show: false,
     backgroundColor: '#1b1d21',
     icon: ICON,
@@ -2268,23 +2301,12 @@ function toggleRecycleBin() {
       nodeIntegration: false,
     },
   });
-  keepOnTop(recycleWin);
-  bindStayVisible(recycleWin, () => !quitting && recycleWin && !recycleWin.isDestroyed(), { onHide: false });
   recycleWin.loadFile(path.join(__dirname, 'recycle.html'));
   recycleWin.once('ready-to-show', () => {
     recycleWin.show();
-    keepOnTop(recycleWin);
     recycleWin.focus();
   });
-  recycleWin.on('show', () => keepOnTop(recycleWin));
-  recycleWin.on('blur', () => {
-    // Clicking anywhere outside this settings page dismisses it.
-    setTimeout(() => {
-      if (quitting || modalDialogOpen) return;
-      if (!recycleWin || recycleWin.isDestroyed()) return;
-      if (!recycleWin.isFocused()) recycleWin.close();
-    }, 100);
-  });
+  attachSettingsBlur(recycleWin, () => recycleWin.close());
   recycleWin.on('closed', () => { recycleWin = null; pushState(); });
   pushState();
 }
@@ -2299,35 +2321,24 @@ function closeHelp() {
 }
 
 function toggleHelp() {
-  if (help && !help.isDestroyed()) return closeHelp();
+  if (help && !help.isDestroyed()) {
+    if (help.isFocused() || wasJustBlurred(help)) return closeHelp();
+    bringPanelFront(help);
+    return;
+  }
   closeOtherPanels('help');
 
-  const anchor = bar && !bar.isDestroyed() ? bar.getBounds() : screen.getPrimaryDisplay().workArea;
-  const area = screen.getDisplayMatching(anchor).workArea;
   const width = 470;
-  const height = Math.min(580, area.height - 40);
-
-  // Sit under the bar, but flip above it when the bar lives near the bottom of
-  // the screen - otherwise the sheet ends up behind the taskbar.
-  let y = anchor.y + (anchor.height || 0) + 12;
-  if (y + height > area.y + area.height - 10) y = anchor.y - height - 12;
-  y = Math.min(Math.max(y, area.y + 10), area.y + area.height - height - 10);
-
-  const x = Math.min(Math.max(anchor.x + (anchor.width - width) / 2, area.x + 10),
-    area.x + area.width - width - 10);
-
+  const bounds = panelBoundsNearBar(width, 580, { align: 'center' });
   help = new BrowserWindow({
-    width,
-    height,
-    x: Math.round(x),
-    y: Math.round(y),
+    ...bounds,
     frame: false,
     resizable: true,
     minWidth: 380,
     minHeight: 260,
     maximizable: false,
-    minimizable: false,
-    skipTaskbar: true,
+    minimizable: true,
+    skipTaskbar: false,
     show: false,
     backgroundColor: '#1b1d21',
     icon: ICON,
@@ -2340,23 +2351,12 @@ function toggleHelp() {
     },
   });
 
-  keepOnTop(help);
-  bindStayVisible(help, () => !quitting && help && !help.isDestroyed(), { onHide: false });
   help.loadFile(path.join(__dirname, 'help.html'));
   help.once('ready-to-show', () => {
     help.show();
-    keepOnTop(help);
     help.focus();
   });
-  help.on('show', () => keepOnTop(help));
-  help.on('blur', () => {
-    // Every settings page dismisses when you click anywhere outside it.
-    setTimeout(() => {
-      if (quitting || modalDialogOpen) return;
-      if (!help || help.isDestroyed()) return;
-      if (!help.isFocused()) help.close();
-    }, 100);
-  });
+  attachSettingsBlur(help, () => { if (help && !help.isDestroyed()) help.close(); });
   help.on('closed', () => { help = null; pushState(); });
   pushState();
 }
@@ -2367,13 +2367,17 @@ function toggleHelp() {
 
 function createAiWindow() {
   if (aiWin && !aiWin.isDestroyed()) { aiWin.show(); aiWin.focus(); return; }
+  const bounds = panelBoundsNearBar(500, 660, { align: 'left' });
   aiWin = new BrowserWindow({
+    ...bounds,
     title: 'AI-StickyPad — AI',
-    width: 500, height: 660,
+    minWidth: 380,
+    minHeight: 260,
     frame: false, transparent: true, resizable: true,
     maximizable: false,
-    minimizable: false,
-    skipTaskbar: true,
+    minimizable: true,
+    skipTaskbar: false,
+    icon: ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: ['--sticky-role=ai'],
@@ -2382,33 +2386,38 @@ function createAiWindow() {
       sandbox: true,
     },
   });
-  keepOnTop(aiWin);
-  bindStayVisible(aiWin, () => !quitting && aiWin && !aiWin.isDestroyed() && aiWin.isVisible(), { onHide: false });
-  // Click anywhere else (another note, the desktop, the bar) dismisses it —
-  // same idea as the save-format menu closing when you click outside.
-  let aiBlurTimer = null;
-  aiWin.on('blur', () => {
-    clearTimeout(aiBlurTimer);
-    aiBlurTimer = setTimeout(() => {
-      if (quitting || !aiWin || aiWin.isDestroyed()) return;
-      if (!aiWin.isFocused()) aiWin.hide();
-    }, 120);
-  });
-  aiWin.on('focus', () => clearTimeout(aiBlurTimer));
+  // Settings is a normal desktop window (not always-on-top). Clicking another
+  // of our windows dismisses it; switching to another application leaves it
+  // open behind that application, like a normal app.
+  attachSettingsBlur(aiWin, () => { if (aiWin && !aiWin.isDestroyed()) aiWin.hide(); });
   aiWin.on('closed', () => { aiWin = null; });
   aiWin.loadFile(path.join(__dirname, 'ai.html'));
 }
 
+/** Re-snap the AI / Dictation panel next to the bar on every open. */
+function placeAiNearBar() {
+  if (!aiWin || aiWin.isDestroyed()) return;
+  try { aiWin.setBounds(panelBoundsNearBar(500, 660, { align: 'left' })); } catch (err) { /* ignore */ }
+}
+
 function aiWindow() {
   closeOtherPanels('ai');
-  if (aiWin && !aiWin.isDestroyed()) { aiWin.show(); aiWin.focus(); return aiWin; }
+  if (aiWin && !aiWin.isDestroyed()) {
+    placeAiNearBar();
+    bringPanelFront(aiWin);
+    return aiWin;
+  }
   createAiWindow();
   return aiWin;
 }
 
 function toggleAiWindow() {
-  if (aiWin && !aiWin.isDestroyed() && aiWin.isVisible()) aiWin.hide();
-  else aiWindow();
+  if (aiWin && !aiWin.isDestroyed() && aiWin.isVisible()) {
+    if (aiWin.isFocused() || wasJustBlurred(aiWin)) aiWin.hide();
+    else aiWindow();
+    return;
+  }
+  aiWindow();
 }
 
 // ---------------------------------------------------------------------------
