@@ -314,6 +314,19 @@ let notesRootCache = null;
 
 function notesRoot() {
   if (notesRootCache) return notesRootCache;
+  // Tests (and portable runs) can keep their notes/saved/history copies in an
+  // isolated folder instead of the project's real Notes/ directory.
+  const override = process.env.STICKY_NOTES_ROOT;
+  if (override) {
+    try {
+      fs.mkdirSync(override, { recursive: true });
+      fs.accessSync(override, fs.constants.W_OK);
+      notesRootCache = override;
+      return notesRootCache;
+    } catch (err) {
+      console.warn(`[sticky] STICKY_NOTES_ROOT unusable (${override}): ${err.message}`);
+    }
+  }
   const candidates = app.isPackaged
     ? [path.join(path.dirname(app.getPath('exe')), 'Notes')]
     : [path.join(__dirname, 'Notes')];

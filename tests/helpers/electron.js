@@ -16,6 +16,8 @@ async function launchApp() {
     env: {
       ...process.env,
       ELECTRON_ENABLE_LOGGING: '1',
+      // Keep notes, history copies and saved files out of the repo's Notes/.
+      STICKY_NOTES_ROOT: path.join(userData, 'Notes'),
       STT_PYTHON: process.env.STT_PYTHON || 'C:\\Python314\\python.exe',
     },
     timeout: 45000,
