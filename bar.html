@@ -212,8 +212,11 @@
         <span>Click-thru</span>
       </button>
       <button id="count" title="Open notes — click to switch to any note"></button>
-      <button class="btn icon" id="history" title="History — pinned &amp; cut notes">
+      <button class="btn icon" id="history" title="History — closed notes">
         <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4M12 7v5l3 2"/></svg>
+      </button>
+      <button class="btn icon" id="recycle" title="Recycle Bin — deleted history notes">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
       </button>
     </div>
 
@@ -277,6 +280,7 @@
   $('hide').onclick = () => window.api.send('app:toggle-hide');
   $('through').onclick = () => window.api.send('app:toggle-clickthrough');
   $('history').onclick = () => window.api.send('app:toggle-history');
+  $('recycle').onclick = () => window.api.send('app:toggle-recycle');
   $('ai').onclick = () => window.api.send('app:toggle-ai');
   $('help').onclick = () => window.api.send('app:toggle-help');
   $('minimise').onclick = () => window.api.send('app:hide-bar');
@@ -334,8 +338,12 @@
     $('help').classList.toggle('on', s.helpOpen);
     $('history').classList.toggle('on', s.historyOpen);
     $('history').title = s.historyCount
-      ? `History — ${s.historyCount} note(s), pin / re-arrange / open`
-      : 'History — pinned & cut notes';
+      ? `History — ${s.historyCount} closed note(s), pin / open / delete`
+      : 'History — closed notes';
+    $('recycle').classList.toggle('on', s.recycleOpen);
+    $('recycle').title = s.recycleCount
+      ? `Recycle Bin — ${s.recycleCount} deleted note(s)`
+      : 'Recycle Bin — empty';
     $('count').textContent = s.noteCount === 1 ? '1 note' : s.noteCount + ' notes';
     $('pillCount').textContent = s.noteCount || '';
     $('pillCount').style.display = s.noteCount ? 'block' : 'none';

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>AI-StickyPad — Recycle Bin</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: #1b1d21;
+    color: #e8eaed;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 13px;
+    user-select: none;
+    border: 1px solid #3a3f47;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  header {
+    -webkit-app-region: drag;
+    flex: 0 0 42px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 8px 0 12px;
+    background: #191b20;
+    border-bottom: 1px solid #2c3037;
+  }
+  header .logo {
+    width: 20px; height: 20px;
+    display: grid; place-items: center;
+    border-radius: 6px;
+    background: rgba(242, 193, 78, .14);
+    color: #f2c14e;
+  }
+  header .logo svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  header h1 { font-size: 13px; font-weight: 600; }
+  header .spring { flex: 1 1 auto; height: 100%; }
+  header button {
+    -webkit-app-region: no-drag;
+    height: 26px;
+    padding: 0 9px;
+    border: 1px solid #34383f;
+    border-radius: 7px;
+    background: transparent;
+    color: #c8cdd4;
+    cursor: pointer;
+    font-size: 11px;
+  }
+  header button:hover { background: #2b3038; color: #fff; }
+  header button.close { width: 28px; padding: 0; display: grid; place-items: center; border-color: transparent; }
+  header button.close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  header button.close:hover { background: #6d2f2f; border-color: #8a3a3a; color: #ffdede; }
+
+  main { flex: 1 1 auto; overflow-y: auto; padding: 8px; }
+  main::-webkit-scrollbar { width: 9px; }
+  main::-webkit-scrollbar-thumb { background: #3a3f47; border-radius: 5px; }
+
+  .hint { font-size: 10px; color: #7b828c; line-height: 1.45; padding: 2px 4px 8px; }
+
+  #recycle {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 10px;
+    background: #1f2227;
+    border-bottom: 1px solid #2c3037;
+    font-size: 11px;
+    color: #aeb4bd;
+    flex-wrap: wrap;
+  }
+  #recycle .rlabel { font-weight: 700; color: #f2c14e; }
+  #recycle input {
+    width: 48px;
+    height: 24px;
+    padding: 0 5px;
+    border: 1px solid #3a3f47;
+    border-radius: 6px;
+    background: #16181c;
+    color: #e8eaed;
+    font-size: 11px;
+  }
+  #recycle button {
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid #3a3f47;
+    border-radius: 6px;
+    background: #2b3038;
+    color: #dfe3e8;
+    cursor: pointer;
+    font-size: 11px;
+  }
+  #recycle button:hover { background: #3b7ae4; }
+  #recycle-msg { flex-basis: 100%; font-size: 10px; color: #7b828c; }
+
+  .item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px;
+    margin-bottom: 6px;
+    border: 1px solid #2e3239;
+    border-radius: 8px;
+    background: #21242a;
+    cursor: pointer;
+  }
+  .item:hover { background: #262a31; border-color: #3d434c; }
+  .item.pinned { border-color: #8a6d2f; background: #27251d; }
+  .item.pinned:hover { border-color: #f2c14e; }
+  .dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; border: 1px solid rgba(0, 0, 0, .25); }
+  .body { flex: 1 1 auto; min-width: 0; }
+  .name { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+  .name .txt { font-size: 12px; font-weight: 600; color: #f2f3f5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { flex: 0 0 auto; padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .badge.pin { background: #5c4a1c; color: #ffd97a; }
+  .badge.home { background: #3c4f17; color: #c6ea6b; }
+  .preview { font-size: 11px; color: #aeb4bd; line-height: 1.45; margin: 3px 0 4px; white-space: pre-wrap; word-break: break-word; max-height: 54px; overflow: hidden; }
+  .meta { font-size: 10px; color: #7b828c; line-height: 1.6; }
+  .acts { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+  .acts button { height: 24px; padding: 0 7px; border: 1px solid #3a3f47; border-radius: 6px; background: #2b3038; color: #dfe3e8; font-size: 10px; cursor: pointer; white-space: nowrap; }
+  .acts button:hover { background: #343a42; }
+  .acts button:disabled { opacity: .3; cursor: default; }
+  .acts .restore { border-color: #2f5d3a; background: #1f3a27; color: #c8f0d0; }
+  .acts .restore:hover { background: #2a5a39; }
+  .acts .forget:hover { background: #6d2f2f; border-color: #8a3a3a; color: #ffdede; }
+  .empty-state { text-align: center; color: #8d949d; font-size: 12px; line-height: 1.7; padding: 34px 18px; }
+  .empty-state b { color: #aeb4bd; display: block; margin-bottom: 6px; font-size: 14px; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="logo"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span>
+    <h1>Recycle Bin</h1>
+    <span class="badge" id="count"></span>
+    <span class="spring"></span>
+    <button id="clear" title="Permanently delete everything in Recycle Bin — pinned notes are never deleted">Empty bin</button>
+    <button class="close" id="close" title="Close (Esc)" aria-label="Close Recycle Bin"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </header>
+  <div id="recycle">
+    <span class="rlabel">♻ Recycle Bin</span>
+    <span>auto-delete recycled notes after</span>
+    <input id="recycle-days" type="number" min="0" max="3650" step="1" value="30" title="Days before unpinned recycled notes are permanently removed (0 = never)" />
+    <span>days</span>
+    <button id="recycle-save" title="Save recycle-bin frequency">Set</button>
+    <span id="recycle-msg">0 = never · pinned notes are never deleted</span>
+  </div>
+  <main id="list"></main>
+
+<script>
+(async () => {
+  const list = document.getElementById('list');
+  const count = document.getElementById('count');
+  let recycleDays = 30;
+
+  document.getElementById('close').onclick = () => window.api.send('recycle:close');
+  document.getElementById('clear').onclick = () => window.api.send('recycle:clear');
+
+  const recycleInput = document.getElementById('recycle-days');
+  const recycleMsg = document.getElementById('recycle-msg');
+  function showRecycleMsg() {
+    const n = Number(recycleDays);
+    recycleInput.value = String(Number.isFinite(n) ? n : 30);
+    recycleMsg.textContent = n > 0
+      ? `Auto-deleting unpinned recycled notes after ${n} day${n === 1 ? '' : 's'} · 0 = never`
+      : 'Auto-delete off (0) · recycled notes stay until you remove them';
+  }
+  document.getElementById('recycle-save').onclick = () => {
+    const raw = Number(recycleInput.value);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 3650) {
+      recycleMsg.textContent = 'Enter a number of days between 0 (never) and 3650.';
+      return;
+    }
+    window.api.send('history:recycle:set', { days: Math.trunc(raw) });
+  };
+  recycleInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('recycle-save').click();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') window.api.send('recycle:close');
+  });
+
+  const when = (ms) => {
+    if (!ms) return '';
+    const d = new Date(ms);
+    const today = new Date();
+    const sameDay = d.toDateString() === today.toDateString();
+    const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return sameDay ? `today ${time}` : `${d.toLocaleDateString()} ${time}`;
+  };
+
+  function render(entries) {
+    count.textContent = entries.length ? `${entries.length}` : '';
+    list.innerHTML = '';
+    if (!entries.length) {
+      list.innerHTML = '<div class="empty-state"><b>Recycle Bin is empty</b>'
+        + 'Notes you delete from History land here.<br>'
+        + 'Restore them or delete forever — pinned notes are never deleted.</div>';
+      return;
+    }
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = 'Restore brings a note back as an open note. Delete forever removes it permanently. Pinned notes cannot be deleted.';
+    list.appendChild(hint);
+
+    entries.forEach((e) => {
+      const pinned = e.histPinned === true;
+      const item = document.createElement('div');
+      item.className = 'item' + (pinned ? ' pinned' : '');
+
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = e.color || '#ffe9a3';
+
+      const body = document.createElement('div');
+      body.className = 'body';
+
+      const preview = document.createElement('div');
+      preview.className = 'preview';
+      const plain = String(e.text || '').trim();
+      const typedTitle = String(e.title || '').trim();
+      const images = (String(e.html || '').match(/<img\b/gi) || []).length;
+      const below = typedTitle ? plain : plain.split('\n').slice(1).join('\n').trim();
+      if (below) preview.textContent = below.slice(0, 220);
+      else preview.remove();
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const deletedTxt = e.recycledAt ? `deleted ${when(e.recycledAt)}` : 'deleted';
+      let autoTxt = '';
+      if (!pinned && e.recycledAt) {
+        if (recycleDays > 0) {
+          const left = Math.ceil((Number(e.recycledAt) + recycleDays * 86400000 - Date.now()) / 86400000);
+          autoTxt = ` · auto-delete in ${Math.max(0, left)}d`;
+        } else {
+          autoTxt = ' · kept until removed';
+        }
+      }
+      meta.textContent = deletedTxt + autoTxt + (images ? ` · ${images} picture${images > 1 ? 's' : ''}` : '');
+
+      const name = document.createElement('div');
+      name.className = 'name';
+      const nameTxt = document.createElement('span');
+      nameTxt.className = 'txt';
+      nameTxt.textContent = (typedTitle || plain.split('\n')[0] || 'Untitled note').slice(0, 80);
+      name.appendChild(nameTxt);
+      if (e.home === true) {
+        const b = document.createElement('span');
+        b.className = 'badge home';
+        b.textContent = 'Default';
+        name.appendChild(b);
+      }
+      if (pinned) {
+        const b = document.createElement('span');
+        b.className = 'badge pin';
+        b.textContent = 'Pinned';
+        name.appendChild(b);
+      }
+
+      body.append(name, ...(below ? [preview] : []), meta);
+
+      const acts = document.createElement('div');
+      acts.className = 'acts';
+
+      const restore = document.createElement('button');
+      restore.className = 'restore';
+      restore.textContent = 'Restore';
+      restore.title = 'Restore this note and open it';
+      restore.onclick = (ev) => {
+        ev.stopPropagation();
+        window.api.send('recycle:restore', e.key);
+      };
+
+      const forget = document.createElement('button');
+      forget.className = 'forget';
+      forget.textContent = 'Delete forever';
+      forget.disabled = pinned;
+      forget.title = pinned ? 'Pinned note cannot be deleted' : 'Permanently delete this note';
+      forget.onclick = (ev) => {
+        ev.stopPropagation();
+        if (!forget.disabled) window.api.send('recycle:forget', e.key);
+      };
+
+      acts.append(restore, forget);
+      item.append(dot, body, acts);
+      list.appendChild(item);
+    });
+  }
+
+  try {
+    const r = await window.api.invoke('history:recycle:get');
+    if (r && Number.isFinite(Number(r.days))) recycleDays = Number(r.days);
+  } catch (e) { /* keep default */ }
+  showRecycleMsg();
+  window.api.on('history:recycle-changed', (r) => {
+    if (r && Number.isFinite(Number(r.days))) {
+      recycleDays = Number(r.days);
+      showRecycleMsg();
+      window.api.invoke('recycle:list').then(render).catch(() => {});
+    }
+  });
+  render(await window.api.invoke('recycle:list'));
+  window.api.on('recycle:changed', render);
+})();
+</script>
+</body>
+</html>

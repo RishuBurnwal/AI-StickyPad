@@ -16,7 +16,7 @@ const SEND = {
     'app:collapse-bar', 'app:open-dict', 'app:raise-active-note', 'notes:menu',
     'timer:done', 'timer:pick',
     'bar:drag-start', 'bar:drag-move', 'bar:drag-end',
-    'stt:pick', 'stt:stop',
+    'stt:pick', 'stt:stop', 'app:toggle-recycle',
   ],
   ai: [
     'ai:close', 'ai:prompts:delete', 'ai:prompts:save', 'ai:settings:set',
@@ -26,6 +26,10 @@ const SEND = {
   history: [
     'history:close', 'history:clear', 'history:restore', 'history:forget',
     'history:pin', 'history:move', 'history:recycle:set',
+  ],
+  recycle: [
+    'recycle:close', 'recycle:restore', 'recycle:forget', 'recycle:clear',
+    'history:recycle:set',
   ],
 };
 
@@ -43,6 +47,7 @@ const INVOKE = {
   ],
   help: [],
   history: ['history:list', 'history:recycle:get'],
+  recycle: ['recycle:list', 'history:recycle:get'],
 };
 
 const LISTEN = {
@@ -61,6 +66,7 @@ const LISTEN = {
   ],
   help: [],
   history: ['history:changed', 'history:recycle-changed'],
+  recycle: ['recycle:changed', 'history:recycle-changed'],
 };
 
 const sendOk = new Set(SEND[role] || []);

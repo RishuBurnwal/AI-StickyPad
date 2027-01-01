@@ -747,7 +747,7 @@
            title="Name this note — the saved file is named after it" />
     <span id="home-badge" hidden title="This note always stays">Default</span>
     <button id="pin" title="Keep on top of other windows" aria-label="Pin on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3z"/><path d="M12 14v6"/></svg></button>
-    <button id="close" title="Delete note" aria-label="Delete note"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button id="close" title="Close note (moves to History)" aria-label="Close note"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <span id="drag-handle" title="Drag to move this note" aria-label="Drag to move"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg></span>
   </div>
 
@@ -1800,42 +1800,56 @@
 
   $('add').onclick = () => window.api.send('note:new');
 
+  const pinBtn = $('pin');
+  const closeBtn = $('close');
+
+  // Close-to-History is a single click; pinned notes (default note included)
+  // are protected from deletion until they are unpinned.
+  function syncCloseButton() {
+    closeBtn.classList.toggle('locked', !!state.pinned);
+    if (state.pinned) {
+      closeBtn.title = state.home
+        ? 'Default note is pinned — unpin first to delete'
+        : 'Pinned note — cannot be deleted (unpin first)';
+      closeBtn.setAttribute('aria-label', state.home
+        ? 'Default note is pinned — unpin first to delete'
+        : 'Pinned note cannot be deleted');
+    } else {
+      closeBtn.title = 'Close note (moves to History)';
+      closeBtn.setAttribute('aria-label', 'Close note');
+    }
+  }
+
   $('pin').onclick = () => {
     const pinned = !state.pinned;
-    $('pin').classList.toggle('on', pinned);
-    $('pin').title = pinned ? 'Pinned on top — click to unpin' : 'Not pinned — click to keep on top';
+    state.pinned = pinned;
+    pinBtn.classList.toggle('on', pinned);
+    pinBtn.title = pinned
+      ? (state.home ? 'Default note pinned on top — click to unpin' : 'Pinned on top — click to unpin')
+      : 'Not pinned — click to keep on top';
     patch({ pinned });
+    syncCloseButton();
   };
 
-  // Two-step delete: the first click arms it, a second within 3s removes the
-  // note. Deleted notes go to History, so this is recoverable either way.
-  const closeBtn = $('close');
-  let armed = false, armTimer = null;
-  const armDelete = () => {
-    if (state.home) { showToast('Default note cannot be deleted — it always stays.', true); return; }
-    if (!text.innerText.trim() || armed) { saveBody(); window.api.send('note:delete'); return; }
-    armed = true;
-    closeBtn.classList.add('danger', 'armed');
-    closeBtn.title = 'Click again to delete (it will go to History)';
-    clearTimeout(armTimer);
-    armTimer = setTimeout(() => {
-      armed = false;
-      closeBtn.classList.remove('danger', 'armed');
-      closeBtn.title = 'Delete note';
-    }, 3000);
-  };
-  // The default note is permanent — its Delete button is locked.
   if (state.home) {
     $('home-badge').hidden = false;
-    closeBtn.classList.add('locked');
-    closeBtn.title = 'Default note — cannot be deleted';
-    closeBtn.setAttribute('aria-label', 'Default note cannot be deleted');
-    closeBtn.onclick = () => showToast('Default note cannot be deleted — it always stays.', true);
-  } else {
-    closeBtn.onclick = armDelete;
+    if (state.pinned) pinBtn.title = 'Default note pinned on top — click to unpin';
   }
-  window.api.on('note:protected', () => {
-    showToast('Default note cannot be deleted — it always stays.', true);
+  syncCloseButton();
+  closeBtn.onclick = () => {
+    if (state.pinned) {
+      showToast(state.home
+        ? 'Default note is pinned — unpin it first to delete.'
+        : 'Pinned note cannot be deleted — unpin it first.', true);
+      return;
+    }
+    saveBody();
+    window.api.send('note:delete');
+  };
+  window.api.on('note:protected', (p) => {
+    showToast(p && p.reason === 'home'
+      ? 'Default note is pinned — unpin it first to delete.'
+      : 'Pinned note cannot be deleted — unpin it first.', true);
   });
 
   // ---- this note's own timer -----------------------------------------------
