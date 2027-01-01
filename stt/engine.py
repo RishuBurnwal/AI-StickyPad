@@ -149,7 +149,8 @@ def log(*args: object) -> None:
 def suppress_prompt_echo(text: str, language: str) -> str:
     """Whisper sometimes parrots the initial prompt back when the audio is
     silence, hum or noise; inserting that into a note would be a lie."""
-    hint = (LANGUAGE_HINTS.get(language) or "").strip()
+    key = "hi" if language == "auto" else language
+    hint = (LANGUAGE_HINTS.get(key) or "").strip()
     t = (text or "").strip()
     if hint and t and t in hint:
         return ""
@@ -248,13 +249,15 @@ class Transcriber:
             self.last_ms = 0.0
             return ""
 
-        # Language: explicit hi/en force that language. "auto" locks onto the
-        # first confident detection (hi or en) so short chunks stay stable.
-        # Hindi/Hinglish gets the Hindi+Hinglish prompt so Hindi words stay
-        # Devanagari while English words stay Latin (code-switching).
-        lang = self.auto_lang if language == "auto" else language
-        lang_arg = lang if lang in ("hi", "en") else None
-        prompt = LANGUAGE_HINTS.get("hi") if lang_arg == "hi" else None
+        # Language: explicit hi/en force that language. "auto" re-detects on
+        # every pass instead of locking to the first guess — Hinglish speakers
+        # switch between Hindi and English mid-conversation, and a first
+        # English phrase must not force later Hindi speech through English.
+        # The Hindi+Hinglish prompt is safe with auto detection: English audio
+        # is still detected as English (tested), while Hindi words stay
+        # Devanagari and code-switched English words stay Latin.
+        lang_arg = None if language == "auto" else (language if language in ("hi", "en") else None)
+        prompt = LANGUAGE_HINTS.get("hi") if language in ("hi", "auto") else None
 
         t0 = time.perf_counter()
         # Live partials stay beam 1 for latency; background refine uses beam 2
@@ -272,10 +275,10 @@ class Transcriber:
         )
         text = "".join(s.text for s in segments).strip()
         self.last_ms = (time.perf_counter() - t0) * 1000.0
-        if language == "auto" and lang_arg is None and audio.size >= int(0.8 * SAMPLE_RATE):
+        if language == "auto":
             det = getattr(info, "language", None)
             if det in ("hi", "en"):
-                self.auto_lang = det
+                self.auto_lang = det   # last detected language (diagnostics only)
         return text
 
 # ---------------------------------------------------------------------------
@@ -414,6 +417,15 @@ class Dictation:
         if state is None:
             return
         audio_ms = self.stream.buf.size * 1000.0 / SAMPLE_RATE
+        # Where this utterance sits in the note WAV (includes appended audio
+        # from earlier sessions), so playback can highlight its text in sync.
+        if self.recorder is not None:
+            try:
+                rec_end_ms = float(self.recorder.frames) * 1000.0 / SAMPLE_RATE
+                state["rec_end_ms"] = round(rec_end_ms, 1)
+                state["rec_start_ms"] = round(max(0.0, rec_end_ms - audio_ms), 1)
+            except Exception:
+                pass
         # Mark the stream finished for bookkeeping, then hand the whole
         # utterance to the final pass. Re-decoding it once gives a coherent
         # sentence instead of accumulated overlapping chunk deltas (some of
@@ -473,6 +485,8 @@ class Dictation:
                             "text": text,
                             "ms": round(self.transcriber.last_ms, 1),
                             "audio_ms": round(audio_ms, 1),
+                            "rec_start_ms": state.get("rec_start_ms"),
+                            "rec_end_ms": state.get("rec_end_ms"),
                         })
             except Exception as err:
                 # One bad job must never kill the worker, or every later
@@ -502,6 +516,8 @@ class Dictation:
                     self.emit({
                         "type": "refine", "ch": "mic", "utt": state["utt"],
                         "text": text, "ms": round(self.transcriber.last_ms, 1),
+                        "rec_start_ms": state.get("rec_start_ms"),
+                        "rec_end_ms": state.get("rec_end_ms"),
                     })
             except Exception as err:
                 log("refine failed:", err)
@@ -961,6 +977,11 @@ def self_test() -> int:
     print("self-test: grammar fixes")
     check("tidy spacing", fix_text("क्या है  ?", "hi") == "क्या है?")
     check("roman map", fix_text("main nahi ja raha", "hi") == "मैं नहीं ja रहा")
+    eng = "hello guys welcome back to my channel"
+    check("English untouched in Hindi/Hinglish mode", fix_text(eng, "hi") == eng)
+    check("English untouched in auto mode", fix_text("Hello, this is a test of the dictation system.", "auto") == "Hello, this is a test of the dictation system.")
+    check("roman Hinglish converts in auto mode", fix_text("mujhe kal ek meeting hai", "auto") == "मुझे कल एक meeting है")
+    check("prompt echo suppressed in auto mode", suppress_prompt_echo("यह हिंदी और English मिली-जुली बातचीत है।", "auto") == "")
 
     print("self-test: VAD on silence")
     try:

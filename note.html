@@ -695,6 +695,23 @@
     transition: opacity .28s ease;
   }
   .stt-word.pending { opacity: .3; }
+  /* Playback-synced transcript: future phrases are translucent, the active
+     phrase sweeps from translucent to solid as the audio advances, past
+     phrases stay fully solid. */
+  .stt-seg {
+    border-radius: 3px;
+    transition: opacity .22s ease;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .stt-seg.future { opacity: .28; }
+  .stt-seg.past { opacity: 1; }
+  .stt-seg.active { opacity: 1; }
+  /* Only the word currently being spoken gets the karaoke highlight, so a
+     wrapped phrase never draws the sweep on two visual lines at once. */
+  ::highlight(stt-current) {
+    background-color: rgba(43, 110, 224, .42);
+  }
 
   /* ---- resize grips ---------------------------------------------------- */
   .rs { position: fixed; z-index: 8; -webkit-app-region: no-drag; }
@@ -1100,14 +1117,28 @@
 
   // ---- saving --------------------------------------------------------------
   let lastHtml = text.innerHTML;
+  // Playback highlighting works on temporary classes/CSS vars inside stt-seg
+  // spans; strip them when saving so the note HTML only keeps data-seg-*
+  // timings (not transient karaoke styling).
+  const cleanSaveHtml = () => {
+    if (!text.querySelector('.stt-seg.future, .stt-seg.active, .stt-seg.past')) return text.innerHTML;
+    const clone = text.cloneNode(true);
+    clone.querySelectorAll('.stt-seg.future, .stt-seg.active, .stt-seg.past').forEach((el) => {
+      el.classList.remove('future', 'active', 'past');
+      el.style.removeProperty('--stt-sync');
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    });
+    return clone.innerHTML;
+  };
   const saveBody = () => {
-    patch({ html: text.innerHTML, text: text.innerText });
+    patch({ html: cleanSaveHtml(), text: text.innerText });
     refreshGutter();
   };
   text.addEventListener('input', () => {
-    if (text.innerHTML !== lastHtml) {
+    const curHtml = cleanSaveHtml();
+    if (curHtml !== lastHtml) {
       pushUndo(lastHtml);
-      lastHtml = text.innerHTML;
+      lastHtml = curHtml;
     }
     saveBody();
   });
@@ -1361,12 +1392,170 @@
     if (!userSeeking && dur > 0) seekEl.value = String(Math.round((cur / dur) * 1000));
   }
   let userSeeking = false;
+  // ---- audio-synced transcript highlighting --------------------------------
+  // Each final utterance's text span carries data-seg-start/end (ms in the
+  // note WAV, cumulative across appended sessions). While the recording plays,
+  // future utterances stay translucent, the active utterance's highlight sweeps
+  // left-to-right in step with currentTime, and past utterances are solid.
+  let syncRaf = null;
+  let lastActiveSeg = null;
+  function clearTranscriptSync() {
+    if (syncRaf) { cancelAnimationFrame(syncRaf); syncRaf = null; }
+    if (window.CSS && CSS.highlights) CSS.highlights.delete('stt-current');
+    text.querySelectorAll('[data-seg-start]').forEach((el) => {
+      el.classList.remove('future', 'active', 'past');
+      el.style.removeProperty('--stt-sync');
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    });
+    lastActiveSeg = null;
+  }
+  // Map a character offset inside an element to a DOM caret position.
+  function locateCharOffset(el, target) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    let node = null;
+    while ((node = walker.nextNode())) {
+      const len = (node.nodeValue || '').length;
+      if (target < seen + len) return { node, offset: Math.max(0, target - seen) };
+      seen += len;
+    }
+    return null;
+  }
+  function highlightSpokenWord(el, pct) {
+    if (!(window.CSS && CSS.highlights && typeof Highlight === 'function')) return;
+    const full = el.textContent || '';
+    if (!full.trim()) return;
+    const target = Math.max(0, Math.min(full.length - 1, Math.floor(full.length * Math.max(0, Math.min(1, pct)))));
+    // Expand the target to the whitespace-delimited word it sits inside.
+    let a = target;
+    while (a > 0 && !/\s/.test(full[a - 1])) a -= 1;
+    let b = target;
+    while (b < full.length && !/\s/.test(full[b])) b += 1;
+    if (b <= a) return;
+    const start = locateCharOffset(el, a);
+    const end = locateCharOffset(el, b);
+    if (!start || !end) return;
+    try {
+      const range = document.createRange();
+      range.setStart(start.node, Math.min(start.offset, start.node.nodeValue.length));
+      range.setEnd(end.node, Math.min(end.offset, end.node.nodeValue.length));
+      const hl = new Highlight(range);
+      CSS.highlights.set('stt-current', hl);
+    } catch (err) { /* highlight API unavailable: active line still shown */ }
+  }
+  // Keep the currently highlighted phrase visible inside the note editor.
+  // For long wrapped phrases this follows the highlighted character, not just
+  // the start of the block, so playback reads like live auto-scrolling text.
+  function scrollSegmentIntoView(el, pct) {
+    const view = text.getBoundingClientRect();
+    if (!view.height) return;
+    let box = el.getBoundingClientRect();
+    try {
+      const full = el.textContent || '';
+      if (full.length) {
+        const target = Math.max(0, Math.min(full.length - 1, Math.floor(full.length * Math.max(0, Math.min(1, pct)))));
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let seen = 0;
+        let hit = null;
+        let hitOffset = 0;
+        while ((node = walker.nextNode())) {
+          const len = (node.nodeValue || '').length;
+          if (target < seen + len) { hit = node; hitOffset = target - seen; break; }
+          seen += len;
+        }
+        if (hit) {
+          const range = document.createRange();
+          const s = Math.max(0, Math.min(hit.nodeValue.length - 1, hitOffset));
+          range.setStart(hit, s);
+          range.setEnd(hit, Math.min(hit.nodeValue.length, s + 1));
+          const r = range.getBoundingClientRect();
+          if (r && r.height > 0) box = r;
+        }
+      }
+    } catch (err) { /* fall back to element box */ }
+    const margin = Math.min(28, Math.max(10, view.height * 0.12));
+    let delta = 0;
+    if (box.top < view.top + margin) delta = box.top - (view.top + margin);
+    else if (box.bottom > view.bottom - margin) delta = box.bottom - (view.bottom - margin);
+    if (delta) {
+      text.scrollTop += delta;
+      refreshGutter();
+    }
+  }
+  function syncTranscriptHighlight() {
+    const segs = text.querySelectorAll('[data-seg-start][data-seg-end]');
+    if (!segs.length) return;
+    const cur = (Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0) * 1000;
+    const playing = !audioEl.paused && !audioEl.ended;
+    if (audioEl.ended || (!playing && cur <= 0)) {
+      clearTranscriptSync();
+      return;
+    }
+    const timed = [];
+    for (const el of segs) {
+      const s = Number(el.dataset.segStart);
+      const e = Number(el.dataset.segEnd);
+      if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) continue;
+      timed.push({ el, s, e });
+    }
+    // Pick exactly ONE active phrase. Timings can overlap slightly at VAD
+    // boundaries (and mic/speaker channels can genuinely overlap), but showing
+    // two active lines at once makes the karaoke sweep ambiguous. The phrase
+    // that started most recently wins the overlap; everything else is either
+    // future (translucent) or past (solid).
+    let activeItem = null;
+    for (const item of timed) {
+      if (cur >= item.s && cur < item.e) {
+        if (!activeItem || item.s >= activeItem.s) activeItem = item;
+      }
+    }
+    let active = null;
+    let activePct = 0;
+    for (const item of timed) {
+      const { el, s, e } = item;
+      el.classList.add('stt-seg');
+      if (item === activeItem) {
+        el.classList.remove('future', 'past');
+        el.classList.add('active');
+        const pct = Math.max(0, Math.min(100, ((cur - s) / (e - s)) * 100));
+        el.style.setProperty('--stt-sync', `${pct.toFixed(1)}%`);
+        active = el;
+        activePct = pct / 100;
+      } else if (cur < s) {
+        el.classList.remove('active', 'past');
+        el.classList.add('future');
+        el.style.removeProperty('--stt-sync');
+      } else {
+        el.classList.remove('future', 'active');
+        el.classList.add('past');
+        el.style.removeProperty('--stt-sync');
+      }
+    }
+    if (active) {
+      highlightSpokenWord(active, activePct);
+      if (playing) scrollSegmentIntoView(active, activePct);
+      lastActiveSeg = active;
+    } else {
+      if (window.CSS && CSS.highlights) CSS.highlights.delete('stt-current');
+      lastActiveSeg = null;
+    }
+  }
+  function syncLoop() {
+    syncTranscriptHighlight();
+    if (!audioEl.paused && !audioEl.ended) {
+      syncRaf = requestAnimationFrame(syncLoop);
+    } else {
+      syncRaf = null;
+    }
+  }
   async function loadAudioInfo(announce) {
     let info = null;
     try { info = await window.api.invoke('note:audio:info'); } catch (err) { info = null; }
     audioInfo = info && info.exists ? info : null;
     if (audioInfo) {
       if (audioEl.src !== audioInfo.url) {
+        clearTranscriptSync();
         audioEl.src = audioInfo.url;
         try { audioEl.load(); } catch (err) { /* ignore */ }
       }
@@ -1404,19 +1593,30 @@
   audioEl.onplay = () => {
     playBtn.classList.add('playing');
     playBtn.textContent = '⏸ Pause';
+    syncTranscriptHighlight();
+    if (!syncRaf) syncLoop();
   };
   audioEl.onpause = () => {
     playBtn.classList.remove('playing');
     playBtn.textContent = '▶ Play';
+    if (syncRaf) { cancelAnimationFrame(syncRaf); syncRaf = null; }
+    syncTranscriptHighlight();
   };
   audioEl.onended = () => {
     playBtn.classList.remove('playing');
     playBtn.textContent = '▶ Play';
     seekEl.value = '0';
     updateAudioTime();
+    clearTranscriptSync();
   };
-  audioEl.ontimeupdate = updateAudioTime;
-  audioEl.onloadedmetadata = updateAudioTime;
+  audioEl.ontimeupdate = () => {
+    updateAudioTime();
+    if (audioEl.paused) syncTranscriptHighlight();
+  };
+  audioEl.onloadedmetadata = () => {
+    updateAudioTime();
+    clearTranscriptSync();
+  };
   audioEl.onerror = () => {
     if (audioInfo) showToast('Recording could not be played (file missing or unsupported).', true);
   };
@@ -1425,8 +1625,12 @@
     const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : 0;
     if (dur > 0) audioEl.currentTime = (Number(seekEl.value) / 1000) * dur;
     updateAudioTime();
+    syncTranscriptHighlight();
   };
-  seekEl.onchange = () => { userSeeking = false; };
+  seekEl.onchange = () => {
+    userSeeking = false;
+    syncTranscriptHighlight();
+  };
 
   function updateRecButton() {
     if (sttMineState.running) return;
@@ -1444,6 +1648,7 @@
     if (on) {
       // Never play the previous recording into the live mic.
       if (!audioEl.paused) audioEl.pause();
+      clearTranscriptSync();
       if (starting) {
         /* keep engine progress; do not invent first-run download text */
       } else if (/loading model|download/i.test(sttText.textContent || '')) {
@@ -1535,6 +1740,16 @@
     if (sttBlocks.size > 120) sttBlocks.delete(sttBlocks.keys().next().value);
     return blk;
   }
+  function applySttTiming(blk, p) {
+    if (!blk || !blk.txt || !p) return;
+    const s = Number(p.startMs);
+    const e = Number(p.endMs);
+    if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+      blk.txt.classList.add('stt-seg');
+      blk.txt.dataset.segStart = String(Math.round(s));
+      blk.txt.dataset.segEnd = String(Math.round(e));
+    }
+  }
   function renderSttProvisional(blk, full, prev) {
     const el = blk.txt;
     el.textContent = '';
@@ -1564,21 +1779,39 @@
       el.appendChild(span);
       words.push(span);
     }
+    // Pace the translucent -> solid reveal at roughly speaking speed so the
+    // text visibly catches up with the voice instead of flashing solid.
+    let totalDelay = 0;
+    const delays = words.map((span) => {
+      const delay = totalDelay;
+      const chars = Math.min(10, (span.textContent || '').length || 4);
+      totalDelay += Math.max(85, Math.min(360, 55 + chars * 32));
+      return delay;
+    });
     requestAnimationFrame(() => requestAnimationFrame(() => {
       words.forEach((span, i) => {
-        span.style.transitionDelay = `${Math.min(i, 6) * 35}ms`;
+        span.style.transitionDelay = `${delays[i]}ms`;
         span.classList.remove('pending');
       });
     }));
     // Collapse spans once solid so saved note HTML has no live-only styling.
     setTimeout(() => {
       if (el.isConnected && blk.text === full) el.textContent = ' ' + full;
-    }, Math.min(words.length, 6) * 35 + 420);
+    }, totalDelay + 420);
   }
   function sttShowLive(p, full) {
     const spoken = sttCleanText(full);
     if (!spoken) return;
     const blk = ensureSttBlock(p);
+    // Only the utterance currently being spoken animates; if another channel
+    // or line still has pending words, settle it into plain solid text so two
+    // lines are never highlighted at the same time.
+    for (const other of sttBlocks.values()) {
+      if (other === blk || !other.txt) continue;
+      if (other.txt.querySelector('.stt-word')) {
+        other.txt.textContent = ' ' + (other.text || '').trim();
+      }
+    }
     const prev = blk.text || '';
     blk.text = spoken;
     blk.final = false;
@@ -1595,7 +1828,8 @@
     blk.text = spoken;
     blk.final = true;
     blk.txt.textContent = ' ' + spoken;
-    lastHtml = text.innerHTML;
+    applySttTiming(blk, p);
+    lastHtml = cleanSaveHtml();
     saveBody();
     text.scrollTop = text.scrollHeight;
   }
@@ -1640,7 +1874,8 @@
     blk.text = spoken;
     blk.final = true;
     blk.txt.textContent = ' ' + spoken;
-    lastHtml = text.innerHTML;
+    applySttTiming(blk, p);
+    lastHtml = cleanSaveHtml();
     saveBody();
   });
 

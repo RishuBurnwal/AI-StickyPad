@@ -3524,13 +3524,28 @@ function sttRecordLine(ev, refine = false) {
   if (refine) {
     // Background quality pass: replace the same utterance's line, never add one.
     const entry = rec.byKey.get(key);
-    if (entry) entry.text = text;
+    if (entry) {
+      entry.text = text;
+      const startMs = Number(ev.rec_start_ms);
+      const endMs = Number(ev.rec_end_ms);
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+        entry.startMs = Math.round(startMs);
+        entry.endMs = Math.round(endMs);
+      }
+    }
     return;
   }
   const who = ev.ch ? speakerForChannel(ev.ch, text).label : 'PU';
   const now = new Date();
   const stamp = now.toTimeString().slice(0, 8);
-  rec.byKey.set(key, { stamp, who, text });
+  const entry = { stamp, who, text };
+  const startMs = Number(ev.rec_start_ms);
+  const endMs = Number(ev.rec_end_ms);
+  if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+    entry.startMs = Math.round(startMs);
+    entry.endMs = Math.round(endMs);
+  }
+  rec.byKey.set(key, entry);
 }
 
 /** Announce the closed note WAV as soon as the engine says the file is done. */
@@ -3648,6 +3663,7 @@ function handleSttEvent(ev) {
       const spk = ev.ch ? speakerForChannel(ev.ch, ev.text) : null;
       sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:refine', {
         text: String(ev.text || ''), utt: ev.utt, ch: ev.ch || 'mic', speaker: spk,
+        startMs: ev.rec_start_ms, endMs: ev.rec_end_ms,
       });
       break;
     }
@@ -3657,11 +3673,12 @@ function handleSttEvent(ev) {
         const spk = speakerForChannel(ev.ch, ev.text);
         sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:final', {
           text: String(ev.text || ''), ms: ev.ms, audioMs: ev.audio_ms, speaker: spk,
-          utt: ev.utt, ch: ev.ch,
+          utt: ev.utt, ch: ev.ch, startMs: ev.rec_start_ms, endMs: ev.rec_end_ms,
         });
       } else {
         sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:final', {
           text: String(ev.text || ''), ms: ev.ms, audioMs: ev.audio_ms, utt: ev.utt,
+          startMs: ev.rec_start_ms, endMs: ev.rec_end_ms,
         });
       }
       break;

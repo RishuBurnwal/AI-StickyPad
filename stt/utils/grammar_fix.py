@@ -69,14 +69,34 @@ def has_devanagari(text: str) -> bool:
     return bool(_DEVANAGARI.search(text or ""))
 
 
+# Common English words that also appear as Roman-Hindi keys. They are only
+# trusted when enough other Hindi words surround them ("the" in an English
+# sentence must never turn into "थे").
+_EN_AMBIGUOUS = {
+    "the", "to", "hi", "main", "use", "do", "na", "par", "se", "kam",
+    "log", "char", "teen", "ho", "hu", "ya", "bas",
+}
+
+
 def roman_to_devanagari(text: str) -> str:
-    """Map whole Roman words to Devanagari. Only meaningful when the text
-    has no Devanagari at all; callers must check that first."""
+    """Map whole Roman words to Devanagari, but only for clearly Roman-Hindi
+    text. English sentences and short English fragments must pass through
+    untouched; partial conversion of mixed text produces worse output than
+    leaving it in Latin."""
+    src = text or ""
+    words = re.findall(r"[A-Za-z]+", src)
+    if len(words) < 2:
+        return src
+    mapped = [w for w in words if w.lower() in ROMAN_TO_DEVANAGARI]
+    if len(mapped) < 2 or len(mapped) / len(words) < 0.6:
+        return src
+    if not any(w.lower() not in _EN_AMBIGUOUS for w in mapped):
+        return src
+
     def repl(m: "re.Match[str]") -> str:
         return ROMAN_TO_DEVANAGARI.get(m.group(0).lower(), m.group(0))
 
-    out = re.sub(r"[A-Za-z_]+", repl, text or "")
-    return out
+    return re.sub(r"[A-Za-z]+", repl, src)
 
 
 _PUNCT_NO_SPACE_BEFORE = "।,.!?:;"
@@ -92,9 +112,10 @@ def tidy(text: str) -> str:
 
 
 def fix_text(text: str, language: str = "hi") -> str:
-    """Apply the light always-on fixes; add the Roman map only for Hindi
-    transcripts that came back with zero Devanagari."""
+    """Apply the light always-on fixes; add the Roman map only for Hindi /
+    auto transcripts that came back with zero Devanagari and are clearly
+    Roman-Hindi (never pure English)."""
     t = tidy(text)
-    if language == "hi" and t and not has_devanagari(t):
+    if language in ("hi", "auto") and t and not has_devanagari(t):
         t = roman_to_devanagari(t)
     return t

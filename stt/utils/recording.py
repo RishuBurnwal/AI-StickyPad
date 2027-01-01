@@ -139,6 +139,11 @@ class MixWavRecorder:
         self._first_at: float | None = None
         self._closed = False
 
+    @property
+    def frames(self) -> int:
+        """Frames written to the mixed WAV so far (includes appended audio)."""
+        return self._out.frames
+
     def _drain_locked(self, final: bool = False) -> None:
         while self._channels:
             if len(self._channels) == 1:
@@ -218,6 +223,10 @@ class ChannelRecorderAdapter:
 
     def write(self, audio) -> None:
         self.mix.write(self.channel, audio)
+
+    @property
+    def frames(self) -> int:
+        return self.mix.frames
 
     def close(self) -> None:
         self.mix.close()

@@ -42,7 +42,7 @@ Built with Electron and faster-whisper. Notes stay on your desktop, AI calls use
 | **AI** | Ask questions, generate documents, rewrite or edit specific lines — with any OpenAI-compatible, Gemini or Anthropic model |
 | **Vision** | Attach or paste images; they are sent as real pixels to vision-capable models |
 | **Voice** | Offline Hindi / Hinglish / English dictation with live chunk streaming and background refinement |
-| **Call mode** | Transcribe both sides of Zoom / Meet / WhatsApp calls into separate speaker-labelled lines, with session recordings |
+| **Call mode** | Transcribe both sides of Zoom / Meet / WhatsApp calls into separate speaker-labelled lines, with session recordings and audio-synced playback highlighting |
 | **Desktop control** | Global hotkeys, click-through mode, bar and per-note timers, hide/show all notes |
 | **Updates** | Built-in GitHub updater that hash-verifies every file and rewrites only what changed |
 
@@ -192,10 +192,10 @@ microphone / loopback frames (16 kHz)
    └─ REFINE pass : background quality model corrects the same block if it differs
 ```
 
-- During speech the draft updates live; corrections rewrite earlier words in place, and only the fresh tail gets a short pending→solid fade
+- During speech the draft updates live; corrections rewrite earlier words in place, and fresh words fade from translucent to solid at roughly speaking speed
 - On pause/VAD end the full utterance is decoded once and replaces the draft; the final/refine HTML has no live-only spans
 - Undo is one entry per utterance, not per partial chunk
-- Auto language locks to `hi` or `en` from the first confident chunk; mixed Hindi/Hinglish prompts keep Hindi in Devanagari and English in Latin script
+- **Auto-detect** re-checks every phrase instead of locking to the first guess, so switching between Hindi, Hinglish and English works mid-sentence. Hindi stays in Devanagari, code-switched English stays Latin, and pure English is never word-by-word converted. `Hindi / Hinglish` forces the Hindi+Hinglish prompt; `English` forces English
 - Event protocol: `stt:partial`, `stt:chunk`, `stt:final` and `stt:refine` forwarded through the preload allowlist to `note.html` (`stt:chunk` is a fallback when no `partial` follows)
 - Blocks are keyed `ch:utt` (channel + utterance), so microphone and system audio never overwrite each other
 - Tunables: `STT_LIVE_MODEL` (defaults to the selected model, so quality and live match), `STT_MODEL` (default `small`), `STT_LIVE_WINDOW_S=1.1`, `STT_LIVE_STEP_S=0.6`, `STT_FIRST_CUT_S=0.4`, `STT_REFINE_MAX_S=15`
@@ -220,6 +220,21 @@ Every **Rec** press saves audio in the note's own folder `Notes/live/<note id>/`
 - `<Note title>.transcript.md` — timestamped, speaker-labelled lines
 
 Starting recording on the same note again later appends the new audio chunks and transcript lines to the same files instead of overwriting the earlier recording.
+
+### Synced playback highlighting
+
+Each finalised utterance records its start/end position in the note WAV (`data-seg-start` / `data-seg-end`). Press **Play** on the note's player and the transcript follows the audio:
+
+- **Future** phrases are translucent
+- Exactly **one active phrase** is highlighted at a time, even when utterance timings overlap slightly; its **current word** is highlighted while the phrase advances in sync with `currentTime` (so a wrapped phrase never draws two highlighted lines at once)
+- **Past** phrases stay fully solid
+- The note auto-scrolls to keep the highlighted word/phrase visible
+- During live recording, only the utterance currently being spoken animates translucent→solid; other lines settle to solid so two lines never highlight together
+- Timings are cumulative across appended sessions, so earlier and later recordings all sync against the same WAV; playback styling is stripped before saving note HTML
+
+### Deleting a note and its recording
+
+Closing/deleting a note removes its `Notes/live/<id>/` folder, including `<title>.wav` and `<title>.transcript.md`; only the Markdown copy in `Notes/history/` remains. Restoring from History therefore restores the note text, not its audio. Deleting that History entry or emptying the Recycle Bin removes the history copy too.
 
 ---
 
@@ -306,11 +321,12 @@ AI-StickyPad/
 | Location | Contents |
 | --- | --- |
 | `Notes/live/<id>/note.md` + `img/` | Live autosaved notes and images |
+| `Notes/live/<id>/<title>.wav` + `.transcript.md` | Per-note recording (mic / speaker / mixed) and transcript; removed when the note is deleted |
 | `Notes/Prompt/soul/` | Soul system prompt |
 | `Notes/Prompt/skills/` | Reusable AI skills |
 | `Notes/saved/<format>/` | Exported notes |
 | `Notes/history/` | Copies of deleted notes |
-| `Notes/Recordings/<name + time>/` | Call session WAV files and transcripts |
+| `Notes/Recordings/<name + time>/` | Legacy per-channel call recordings (older versions; new recordings live beside each note) |
 | `stt/models/` | Speech models downloaded by setup (never committed) |
 | `.env` | API keys (never committed) |
 | `%APPDATA%\ai-stickypad\` | Electron window and settings store |

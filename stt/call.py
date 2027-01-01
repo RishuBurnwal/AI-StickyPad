@@ -119,6 +119,14 @@ class Channel:
         if state is None:
             return
         audio_ms = self.stream.buf.size * 1000.0 / SAMPLE_RATE
+        rec = getattr(self, "recorder", None)
+        if rec is not None:
+            try:
+                rec_end_ms = float(rec.frames) * 1000.0 / SAMPLE_RATE
+                state["rec_end_ms"] = round(rec_end_ms, 1)
+                state["rec_start_ms"] = round(max(0.0, rec_end_ms - audio_ms), 1)
+            except Exception:
+                pass
         self.stream.final_audio()
         full = self.stream.full_audio(max_s=MAX_UTTERANCE_S)
         if state["prev_text"] or audio_ms >= 400:
@@ -345,6 +353,8 @@ class CallSession:
                             "text": text,
                             "ms": round(self.transcriber.last_ms, 1),
                             "audio_ms": round(audio_ms, 1),
+                            "rec_start_ms": state.get("rec_start_ms"),
+                            "rec_end_ms": state.get("rec_end_ms"),
                         })
             except Exception as err:
                 # The worker serves BOTH channels — it must never die on one
@@ -374,6 +384,8 @@ class CallSession:
                     self.emit({
                         "type": "refine", "ch": ch, "utt": state["utt"],
                         "text": text, "ms": round(self.transcriber.last_ms, 1),
+                        "rec_start_ms": state.get("rec_start_ms"),
+                        "rec_end_ms": state.get("rec_end_ms"),
                     })
             except Exception as err:
                 log(f"call refine failed:", err)
