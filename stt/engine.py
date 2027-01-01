@@ -54,6 +54,20 @@ from pathlib import Path
 
 import numpy as np
 
+
+def _force_utf8_stdio() -> None:
+    """Windows pipes default to the ANSI code page (cp1252); Devanagari text
+    would crash every JSON emit with UnicodeEncodeError. Force UTF-8 on all
+    standard streams before anything is printed."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+_force_utf8_stdio()
+
 STT_ROOT = Path(__file__).resolve().parent
 if str(STT_ROOT) not in sys.path:
     sys.path.insert(0, str(STT_ROOT))
@@ -99,7 +113,11 @@ LIVE_MODEL = os.environ.get("STT_LIVE_MODEL", "tiny")
 
 def log(*args: object) -> None:
     """Diagnostics go to stderr only — stdout is the protocol channel."""
-    print(*args, file=sys.stderr, flush=True)
+    try:
+        print(*args, file=sys.stderr, flush=True)
+    except UnicodeEncodeError:
+        safe = [str(a).encode("ascii", "replace").decode() for a in args]
+        print(*safe, file=sys.stderr, flush=True)
 
 
 def suppress_prompt_echo(text: str, language: str) -> str:
@@ -566,7 +584,10 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
 
     def emit(obj: dict) -> None:
         with emit_lock:
-            sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            try:
+                sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            except UnicodeEncodeError:
+                sys.stdout.write(json.dumps(obj, ensure_ascii=True) + "\n")
             sys.stdout.flush()
 
     dictation: Dictation | None = None

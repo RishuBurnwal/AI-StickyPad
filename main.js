@@ -1707,7 +1707,7 @@ function pushHistory() {
 /** Pin/unpin a history entry. Pinning floats it to the top of the pinned group. */
 function setHistoryPin(key, pin) {
   const e = archive.find((x) => x.key === key);
-  if (!e) return;
+  if (!e || isHomeEntry(e)) return;   // default note always stays pinned
   const next = typeof pin === 'boolean' ? pin : !isHistPinned(e);
   if (next) {
     e.histPinned = true;
@@ -2957,6 +2957,8 @@ const stt = {
   spawning: null,      // in-flight spawn guard (two notes must not double-spawn)
   pythonCmd: null,     // verified winner of the interpreter probe
   pythonProbed: false,
+  pythonProbe: null,   // in-flight probe promise (concurrent callers share it)
+  seq: 0,              // start/stop generation; stale async starts abort
   activeNoteId: null,  // the note currently dictating — one mic, one note
   mode: null,          // 'dictation' | 'call'
   listener: null,      // 'mic' | 'sys' | 'both'
@@ -3059,35 +3061,43 @@ function sttProbePython(cmd, engineFile) {
   });
 }
 
-async function sttFindPython() {
-  const dir = await ensureSttFiles();
-  if (!dir) {
-    stt.pythonProbed = true;   // nothing to probe against
-    return null;
-  }
-  stt.engineDir = dir;
-  stt.engineFile = path.join(dir, 'engine.py');
-  if (stt.pythonProbed) return stt.pythonCmd;
-  stt.pythonProbed = true;
-  // Fast path: the interpreter that worked last time (saved in the store).
-  // Probing every candidate costs 20-60 s on a busy machine — every start.
-  const cached = sttSettings.pythonCmd;
-  if (cached && Array.isArray(cached) && cached.length) {
-    // eslint-disable-next-line no-await-in-loop
-    if (await sttProbePython(cached, stt.engineFile)) {
-      stt.pythonCmd = cached;
-      return stt.pythonCmd;
+function sttFindPython() {
+  // One probe at a time: the AI window's install-status check and a mic tap
+  // can arrive together. Concurrent callers must await the same promise, not
+  // see pythonProbed=true and a still-null pythonCmd (which showed "setup
+  // needed" and left the mic stuck until the probe finished).
+  if (stt.pythonCmd) return Promise.resolve(stt.pythonCmd);
+  if (stt.pythonProbe) return stt.pythonProbe;
+  stt.pythonProbe = (async () => {
+    const dir = await ensureSttFiles();
+    if (!dir) {
+      stt.pythonProbed = true;   // nothing to probe against
+      return null;
     }
-  }
-  const candidates = sttPythonCandidates();
-  const results = await Promise.all(candidates.map((cmd) => sttProbePython(cmd, stt.engineFile)));
-  const winner = candidates[results.indexOf(true)];
-  if (winner) {
+    stt.engineDir = dir;
+    stt.engineFile = path.join(dir, 'engine.py');
+    // Fast path: the interpreter that worked last time (saved in the store).
+    // Probing every candidate costs 20-60 s on a busy machine — every start.
+    const cached = sttSettings.pythonCmd;
+    if (cached && Array.isArray(cached) && cached.length) {
+      if (await sttProbePython(cached, stt.engineFile)) {
+        stt.pythonCmd = cached;
+        stt.pythonProbed = true;
+        return stt.pythonCmd;
+      }
+    }
+    const candidates = sttPythonCandidates();
+    const results = await Promise.all(candidates.map((cmd) => sttProbePython(cmd, stt.engineFile)));
+    const winner = candidates[results.indexOf(true)] || null;
     stt.pythonCmd = winner;
-    sttSettings.pythonCmd = winner;
-    saveSoon();
-  }
-  return stt.pythonCmd;
+    stt.pythonProbed = true;
+    if (winner) {
+      sttSettings.pythonCmd = winner;
+      saveSoon();
+    }
+    return stt.pythonCmd;
+  })().finally(() => { stt.pythonProbe = null; });
+  return stt.pythonProbe;
 }
 
 // ---------------------------------------------------------------------------
@@ -3407,6 +3417,9 @@ function spawnSttEngine() {
     {
       cwd: stt.engineDir,
       windowsHide: true,
+      // Python on Windows otherwise uses the ANSI code page for stdio and
+      // chokes on Devanagari (Hindi/Hinglish) JSON output.
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
       // Whisper load/transcription saturates the CPU and starves the whole
       // UI (measured: notes froze for a minute during model load). Below-
       // normal priority keeps the app responsive while the engine works.
@@ -3489,34 +3502,57 @@ function sttToggle(noteId) {
   // keepActive: sttStart must not re-stop the state we just armed.
   return sttStart(noteId, sttSettings.language, sttSettings.listener || 'both', true)
     .catch((err) => {
+      if (stt.activeNoteId === noteId) {
+        stt.activeNoteId = null;
+        stt.starting = false;
+        stt.mode = null;
+        stt.listener = null;
+        sttBroadcastState();
+      }
       sttTellNote(noteId, 'stt:error', { kind: 'start', message: String(err && err.message || err) });
-    })
-    .finally(() => { stt.starting = false; });
+    });
 }
 
 async function sttStart(noteId, language, listener = 'both', keepActive = false) {
   if (!noteWins.has(noteId)) return;
-  if (!keepActive && stt.activeNoteId) sttStop();   // one mic — the previous note stops first
+  if (!keepActive && stt.activeNoteId) {
+    sttStop();   // one mic — the previous note stops first
+    stt.activeNoteId = noteId;
+    stt.starting = true;
+    sttBroadcastState();
+  }
+  const seq = ++stt.seq;
+  const stale = () => seq !== stt.seq || !noteWins.has(noteId);
+  const fail = (kind, message) => {
+    if (seq === stt.seq) {
+      stt.activeNoteId = null;
+      stt.starting = false;
+      stt.mode = null;
+      stt.listener = null;
+      sttBroadcastState();
+    }
+    sttTellNote(noteId, 'stt:error', { kind, message });
+  };
 
   const python = await sttFindPython();
+  if (stale()) return;
   if (!python) {
     const setupHint = stt.engineDir
       ? `Run:  python "${path.join(stt.engineDir, 'setup.py')}"\n`
         + '(If you have several Pythons, set STT_PYTHON to the one with the deps, e.g.  py -3.14 )'
       : 'The speech engine files could not be staged (writable folder needed beside the app or in AppData).';
-    sttTellNote(noteId, 'stt:error', {
-      kind: 'setup',
-      message: `Dictation needs a one-time setup.\n${setupHint}`,
-    });
+    fail('setup', `Dictation needs a one-time setup.\n${setupHint}`);
     return;
   }
 
   try {
     await spawnSttEngine();
   } catch (err) {
-    sttTellNote(noteId, 'stt:error', { kind: 'engine', message: `Speech engine failed: ${err.message}` });
+    if (stale()) return;
+    fail('engine', `Speech engine failed: ${err.message}`);
     return;
   }
+  if (stale()) return;
 
   stt.activeNoteId = noteId;
   stt.starting = false;          // engine is listening: solid "on" state now
@@ -3537,6 +3573,7 @@ async function sttStart(noteId, language, listener = 'both', keepActive = false)
 }
 
 function sttStop() {
+  stt.seq += 1;                 // cancel any start still waiting on the probe
   sttWrite({ type: 'stop' });   // engine flushes the last utterance, replies "stopped"
   sttFinalizeRecording();
   stt.activeNoteId = null;
@@ -3725,8 +3762,12 @@ ipcMain.on('note:patch', (event, patch) => {
 });
 
 ipcMain.on('note:delete', (event) => {
-  const { win } = senderNote(event);
-  // Every note can be cut now; the default note stays saved in history.
+  const { id, win } = senderNote(event);
+  // The default note is permanent and can never be deleted.
+  if (id === HOME_NOTE_ID) {
+    sttTellNote(id, 'note:protected', {});
+    return;
+  }
   if (win && !win.isDestroyed()) win.close();
 });
 
@@ -3856,6 +3897,8 @@ ipcMain.on('history:move', (_event, { key, dir } = {}) => moveHistoryEntry(key, 
 ipcMain.on('history:forget', (_event, key) => {
   const victim = archive.find((e) => e.key === key);
   if (!victim) return;
+  // Default note and pinned entries are protected; unpin before deleting.
+  if (isHomeEntry(victim) || isHistPinned(victim)) return;
   archive = archive.filter((e) => e.key !== key);
   if (isHomeEntry(victim)) homeRemoved = true;
   saveSoon();
@@ -4207,14 +4250,13 @@ if (!app.requestSingleInstanceLock()) {
       const i = others.findIndex((n) => String(n.text || '').startsWith('Welcome 👋'));
       if (i >= 0) home = { ...others.splice(i, 1)[0], id: HOME_NOTE_ID };
     }
-    // The default note is pinned in History by default. If it was cut, it lives
-    // in History until clicked; if the user removed it there, it stays removed.
-    const inHistory = archive.some(isHomeEntry);
-    if (home) {
-      createNote(home);
-    } else if (!homeRemoved && !inHistory) {
-      createNote({ id: HOME_NOTE_ID, text: WELCOME_TEXT });
+    // The default note is permanent and always live: recreate it if its live
+    // copy is missing (for example from an older version where it could be cut).
+    if (!home) {
+      const histHome = archive.find(isHomeEntry);
+      if (histHome) home = { ...stripHistoryEntry(histHome), id: HOME_NOTE_ID };
     }
+    createNote(home || { id: HOME_NOTE_ID, text: WELCOME_TEXT });
     others.forEach((n) => createNote(n));
     syncHomeHistory();
 

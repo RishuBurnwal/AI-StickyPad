@@ -197,13 +197,13 @@
     if (!entries.length) {
       list.innerHTML = '<div class="empty-state"><b>Nothing here yet</b>'
         + 'Notes you cut land here automatically so you can open them again.<br>'
-        + 'Cut the default note too — it stays pinned here. Blank notes are skipped.</div>';
+        + 'The default note stays pinned here and cannot be deleted. Blank notes are skipped.</div>';
       return;
     }
 
     const hint = document.createElement('div');
     hint.className = 'hint';
-    hint.textContent = 'Click any note to open it. Pin keeps it on top and protects it from Clear all. ↑ ↓ re-arrange.';
+    hint.textContent = 'Click any note to open it. Pin keeps it on top and protects it from Clear all and Delete. ↑ ↓ re-arrange.';
     list.appendChild(hint);
 
     entries.forEach((e, index) => {
@@ -273,7 +273,10 @@
       const pin = document.createElement('button');
       pin.className = 'pin' + (pinned ? ' on' : '');
       pin.textContent = pinned ? 'Unpin' : 'Pin';
-      pin.title = pinned ? 'Unpin — allow Clear all to delete it' : 'Pin to top (kept by Clear all)';
+      pin.disabled = isHome;
+      pin.title = isHome ? 'Default note always stays pinned'
+        : pinned ? 'Unpin — allow Clear all or Delete to remove it'
+          : 'Pin to top (kept by Clear all and protected from Delete)';
       pin.onclick = (ev) => { ev.stopPropagation(); window.api.send('history:pin', { key: e.key, pin: !pinned }); };
 
       const row2 = document.createElement('div');
@@ -293,8 +296,11 @@
       const forget = document.createElement('button');
       forget.className = 'forget';
       forget.textContent = 'Delete';
-      forget.title = 'Remove this entry from history permanently';
-      forget.onclick = (ev) => { ev.stopPropagation(); window.api.send('history:forget', e.key); };
+      forget.disabled = pinned || isHome;
+      forget.title = isHome ? 'Default note cannot be deleted'
+        : pinned ? 'Unpin first — pinned notes are protected from deletion'
+          : 'Remove this entry from history permanently';
+      forget.onclick = (ev) => { ev.stopPropagation(); if (!forget.disabled) window.api.send('history:forget', e.key); };
 
       acts.append(open, pin, row2, forget);
 

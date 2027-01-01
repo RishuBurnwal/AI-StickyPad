@@ -1575,6 +1575,7 @@
   const closeBtn = $('close');
   let armed = false, armTimer = null;
   const armDelete = () => {
+    if (state.home) { showToast('Default note cannot be deleted — it always stays.', true); return; }
     if (!text.innerText.trim() || armed) { saveBody(); window.api.send('note:delete'); return; }
     armed = true;
     closeBtn.classList.add('danger', 'armed');
@@ -1586,9 +1587,19 @@
       closeBtn.title = 'Delete note';
     }, 3000);
   };
-  // The default note can be cut too — it stays pinned in History by default.
-  if (state.home) $('home-badge').hidden = false;
-  closeBtn.onclick = armDelete;
+  // The default note is permanent — its Delete button is locked.
+  if (state.home) {
+    $('home-badge').hidden = false;
+    closeBtn.classList.add('locked');
+    closeBtn.title = 'Default note — cannot be deleted';
+    closeBtn.setAttribute('aria-label', 'Default note cannot be deleted');
+    closeBtn.onclick = () => showToast('Default note cannot be deleted — it always stays.', true);
+  } else {
+    closeBtn.onclick = armDelete;
+  }
+  window.api.on('note:protected', () => {
+    showToast('Default note cannot be deleted — it always stays.', true);
+  });
 
   // ---- this note's own timer -----------------------------------------------
   const strip = $('tstrip');
