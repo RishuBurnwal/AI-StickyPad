@@ -35,6 +35,8 @@ let help = null;
 let historyWin = null;
 /** @type {BrowserWindow|null} */
 let recycleWin = null;
+/** True while a native confirmation dialog is open (blur must not close panels). */
+let modalDialogOpen = false;
 /** @type {BrowserWindow|null} */
 let aiWin = null;
 /** @type {Map<string, BrowserWindow>} */
@@ -2152,14 +2154,23 @@ function createBar(saved, collapsed) {
 }
 
 // ---------------------------------------------------------------------------
-// History (deleted notes)
+// History (closed notes) + Recycle Bin + AI/Help overlays
 // ---------------------------------------------------------------------------
+
+/** Only one overlay/settings window may be open at a time. */
+function closeOtherPanels(except) {
+  if (except !== 'history' && historyWin && !historyWin.isDestroyed()) historyWin.close();
+  if (except !== 'recycle' && recycleWin && !recycleWin.isDestroyed()) recycleWin.close();
+  if (except !== 'help' && help && !help.isDestroyed()) closeHelp();
+  if (except !== 'ai' && aiWin && !aiWin.isDestroyed()) aiWin.hide();
+}
 
 function toggleHistory() {
   if (historyWin && !historyWin.isDestroyed()) {
     historyWin.close();
     return;
   }
+  closeOtherPanels('history');
 
   const anchor = bar && !bar.isDestroyed() ? bar.getBounds() : screen.getPrimaryDisplay().workArea;
   const area = screen.getDisplayMatching(anchor).workArea;
@@ -2204,7 +2215,14 @@ function toggleHistory() {
     historyWin.focus();
   });
   historyWin.on('show', () => keepOnTop(historyWin));
-  historyWin.on('blur', () => keepOnTop(historyWin));
+  historyWin.on('blur', () => {
+    // Clicking anywhere outside this settings page dismisses it.
+    setTimeout(() => {
+      if (quitting || modalDialogOpen) return;
+      if (!historyWin || historyWin.isDestroyed()) return;
+      if (!historyWin.isFocused()) historyWin.close();
+    }, 100);
+  });
   historyWin.on('closed', () => { historyWin = null; pushState(); });
   pushState();
 }
@@ -2214,6 +2232,7 @@ function toggleRecycleBin() {
     recycleWin.close();
     return;
   }
+  closeOtherPanels('recycle');
 
   const anchor = bar && !bar.isDestroyed() ? bar.getBounds() : screen.getPrimaryDisplay().workArea;
   const area = screen.getDisplayMatching(anchor).workArea;
@@ -2256,7 +2275,14 @@ function toggleRecycleBin() {
     recycleWin.focus();
   });
   recycleWin.on('show', () => keepOnTop(recycleWin));
-  recycleWin.on('blur', () => keepOnTop(recycleWin));
+  recycleWin.on('blur', () => {
+    // Clicking anywhere outside this settings page dismisses it.
+    setTimeout(() => {
+      if (quitting || modalDialogOpen) return;
+      if (!recycleWin || recycleWin.isDestroyed()) return;
+      if (!recycleWin.isFocused()) recycleWin.close();
+    }, 100);
+  });
   recycleWin.on('closed', () => { recycleWin = null; pushState(); });
   pushState();
 }
@@ -2272,6 +2298,7 @@ function closeHelp() {
 
 function toggleHelp() {
   if (help && !help.isDestroyed()) return closeHelp();
+  closeOtherPanels('help');
 
   const anchor = bar && !bar.isDestroyed() ? bar.getBounds() : screen.getPrimaryDisplay().workArea;
   const area = screen.getDisplayMatching(anchor).workArea;
@@ -2320,7 +2347,14 @@ function toggleHelp() {
     help.focus();
   });
   help.on('show', () => keepOnTop(help));
-  help.on('blur', () => keepOnTop(help));
+  help.on('blur', () => {
+    // Every settings page dismisses when you click anywhere outside it.
+    setTimeout(() => {
+      if (quitting || modalDialogOpen) return;
+      if (!help || help.isDestroyed()) return;
+      if (!help.isFocused()) help.close();
+    }, 100);
+  });
   help.on('closed', () => { help = null; pushState(); });
   pushState();
 }
@@ -2364,6 +2398,7 @@ function createAiWindow() {
 }
 
 function aiWindow() {
+  closeOtherPanels('ai');
   if (aiWin && !aiWin.isDestroyed()) { aiWin.show(); aiWin.focus(); return aiWin; }
   createAiWindow();
   return aiWin;
@@ -3985,6 +4020,7 @@ ipcMain.on('stt:settings:set', (_event, patch) => {
 });
 
 ipcMain.on('app:open-dict', () => {
+  closeOtherPanels('ai');
   const alreadyOpen = !!(aiWin && !aiWin.isDestroyed());
   aiWindow();
   if (!aiWin || aiWin.isDestroyed()) return;
@@ -4281,6 +4317,13 @@ ipcMain.on('bar:drag-end', (event) => {
 
 // ---- history --------------------------------------------------------------
 
+/** Modal dialogs blur their owner window; keep overlays open while one is up. */
+async function showModal(win, opts) {
+  modalDialogOpen = true;
+  try { return await dialog.showMessageBox(win, opts); }
+  finally { modalDialogOpen = false; }
+}
+
 ipcMain.handle('history:list', () => historyPayload());
 ipcMain.handle('recycle:list', () => recyclePayload());
 
@@ -4344,7 +4387,7 @@ ipcMain.on('history:clear', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const victims = historyView().filter((e) => !isHistPinned(e));
   if (!victims.length) {
-    await dialog.showMessageBox(win, {
+    await showModal(win, {
       type: 'info',
       buttons: ['OK'],
       title: 'Clear history',
@@ -4352,7 +4395,7 @@ ipcMain.on('history:clear', async (event) => {
     });
     return;
   }
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await showModal(win, {
     type: 'warning',
     buttons: ['Move to Recycle Bin', 'Cancel'],
     defaultId: 1,
@@ -4389,7 +4432,7 @@ ipcMain.on('recycle:clear', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const victims = recycleView().filter((e) => !isHistPinned(e));
   if (!victims.length) {
-    await dialog.showMessageBox(win, {
+    await showModal(win, {
       type: 'info',
       buttons: ['OK'],
       title: 'Empty Recycle Bin',
@@ -4397,7 +4440,7 @@ ipcMain.on('recycle:clear', async (event) => {
     });
     return;
   }
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await showModal(win, {
     type: 'warning',
     buttons: ['Delete forever', 'Cancel'],
     defaultId: 1,
