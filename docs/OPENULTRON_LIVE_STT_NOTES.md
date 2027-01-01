@@ -56,9 +56,11 @@ Files: `frontend/src/lib/utterance.ts`,
   ring-buffer slice from `speechFrom` to now (whole utterance so far). The
   draft is tagged with `soundsFinished(text)`.
 - `soundsFinished` (`utterance.ts`): true when text ends with sentence
-  punctuation (`.!?…।。！？؟۔`) and not an ellipsis or a trailing
-  unfinished/stop word (`and`, `or`, `because`, `to`, `कि`, `और`, etc. across
-  languages).
+  punctuation (periods, question/exclamation marks, ellipsis, and
+  language-specific sentence marks such as the Devanagari danda) and not an
+  ellipsis or a trailing
+  unfinished/stop word (`and`, `or`, `because`, `to`, and their equivalents
+  across languages).
 - The utterance finishes when quiet exceeds:
   - `finishedPauseMs(pauseMs) = max(500, pauseMs * 0.4)` if the draft reads
     as a finished sentence;

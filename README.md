@@ -114,7 +114,7 @@ Open the AI panel with `✦` on the bar or a note, or press `Ctrl+Alt+Y`. Every 
 
 | Request type | Behaviour |
 | --- | --- |
-| Question on a non-empty note (`What is 2+2?`, `explain this`, `kya hai?`) | **Answer mode** — the reply is appended below the note after a horizontal rule |
+| Question on a non-empty note (`What is 2+2?`, `explain this`) | **Answer mode** — the reply is appended below the note after a horizontal rule |
 | Generation (`write a haiku`, `draft a leave mail`, empty note) | **Document mode** — the generated text replaces the note (undoable) |
 | Rewrite or targeted edit (`shorten line 2`, `summarize`) | **Rewrite / lines mode** — replaces the note or only the cited lines |
 

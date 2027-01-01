@@ -326,7 +326,7 @@
   // The note's mic is just on/off with whatever is selected there.
   // Defaults: both sides + auto-detect.
   let dictSettings = { listener: 'both', language: 'auto' };
-  $('dict').onclick = () => window.api.send('app:open-dict');
+  $('dict').onclick = () => window.api.send('app:toggle-dict');
   $('totop').onclick = () => window.api.send('app:raise-active-note');
   window.api.invoke('stt:settings:get').then((s) => { if (s) dictSettings = s; });
 
@@ -341,6 +341,7 @@
       ? `History — ${s.historyCount} closed note(s), pin / open / delete`
       : 'History — closed notes';
     $('recycle').classList.toggle('on', s.recycleOpen);
+    $('dict').classList.toggle('on', !!s.dictOpen);
     $('recycle').title = s.recycleCount
       ? `Recycle Bin — ${s.recycleCount} deleted note(s)`
       : 'Recycle Bin — empty';

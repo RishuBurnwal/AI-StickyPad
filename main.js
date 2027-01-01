@@ -2023,6 +2023,7 @@ function pushState() {
       historyCount: historyView().length,
       recycleOpen: !!(recycleWin && !recycleWin.isDestroyed()),
       recycleCount: recycleView().length,
+      dictOpen: !!(aiWin && !aiWin.isDestroyed() && aiWin.isVisible()),
     });
   }
   pushAiPrompts();
@@ -2367,17 +2368,22 @@ function toggleHelp() {
 
 function createAiWindow() {
   if (aiWin && !aiWin.isDestroyed()) { aiWin.show(); aiWin.focus(); return; }
-  const bounds = panelBoundsNearBar(500, 660, { align: 'left' });
+  // Same normal-window treatment as History and Recycle Bin: same bounds
+  // helper, same 430 x 560 box, opaque dark window, and the same outside-click
+  // dismissal via attachSettingsBlur.
+  const bounds = panelBoundsNearBar(430, 560, { align: 'left' });
   aiWin = new BrowserWindow({
     ...bounds,
-    title: 'AI-StickyPad — AI',
-    minWidth: 380,
-    minHeight: 260,
-    frame: false, transparent: true, resizable: true,
+    minWidth: 320,
+    minHeight: 240,
+    frame: false, resizable: true,
     maximizable: false,
     minimizable: true,
     skipTaskbar: false,
+    show: false,
+    backgroundColor: '#1b1d21',
     icon: ICON,
+    title: 'AI-StickyPad - Settings',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: ['--sticky-role=ai'],
@@ -2386,18 +2392,23 @@ function createAiWindow() {
       sandbox: true,
     },
   });
+  aiWin.loadFile(path.join(__dirname, 'ai.html'));
+  aiWin.once('ready-to-show', () => {
+    if (aiWin && !aiWin.isDestroyed()) { aiWin.show(); aiWin.focus(); }
+  });
   // Settings is a normal desktop window (not always-on-top). Clicking another
   // of our windows dismisses it; switching to another application leaves it
-  // open behind that application, like a normal app.
+  // open behind that application, like History and Recycle Bin.
   attachSettingsBlur(aiWin, () => { if (aiWin && !aiWin.isDestroyed()) aiWin.hide(); });
-  aiWin.on('closed', () => { aiWin = null; });
-  aiWin.loadFile(path.join(__dirname, 'ai.html'));
+  aiWin.on('show', pushState);
+  aiWin.on('hide', pushState);
+  aiWin.on('closed', () => { aiWin = null; pushState(); });
 }
 
 /** Re-snap the AI / Dictation panel next to the bar on every open. */
 function placeAiNearBar() {
   if (!aiWin || aiWin.isDestroyed()) return;
-  try { aiWin.setBounds(panelBoundsNearBar(500, 660, { align: 'left' })); } catch (err) { /* ignore */ }
+  try { aiWin.setBounds(panelBoundsNearBar(430, 560, { align: 'left' })); } catch (err) { /* ignore */ }
 }
 
 function aiWindow() {
@@ -2418,6 +2429,28 @@ function toggleAiWindow() {
     return;
   }
   aiWindow();
+}
+
+/** Mic button on the bar: toggles the settings panel on the Dictation tab,
+ *  with the same open/close/outside-click semantics as History and Recycle. */
+function toggleDictWindow() {
+  if (aiWin && !aiWin.isDestroyed() && aiWin.isVisible()) {
+    if (aiWin.isFocused() || wasJustBlurred(aiWin)) {
+      aiWin.hide();
+      return;
+    }
+  }
+  closeOtherPanels('ai');
+  const alreadyOpen = !!(aiWin && !aiWin.isDestroyed());
+  aiWindow();
+  if (!aiWin || aiWin.isDestroyed()) return;
+  const showDictation = () => {
+    if (aiWin && !aiWin.isDestroyed()) aiWin.webContents.send('ai:show-page', 'dictation');
+  };
+  // A freshly created window has not registered its ai:show-page listener
+  // yet — wait for the page, or the tab switch is silently lost.
+  if (alreadyOpen && !aiWin.webContents.isLoading()) showDictation();
+  else aiWin.webContents.once('did-finish-load', showDictation);
 }
 
 // ---------------------------------------------------------------------------
@@ -4042,6 +4075,7 @@ ipcMain.on('app:open-dict', () => {
     if (aiWin && !aiWin.isDestroyed()) aiWin.webContents.send('ai:show-page', 'dictation');
   });
 });
+ipcMain.on('app:toggle-dict', toggleDictWindow);
 
 // The bar's note count: a quick switcher for every open note. A native menu
 // can spill outside any window, so it also works on a small or collapsed bar.

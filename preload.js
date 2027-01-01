@@ -13,7 +13,7 @@ const SEND = {
   bar: [
     'note:new', 'app:toggle-hide', 'app:toggle-clickthrough', 'app:toggle-history',
     'app:toggle-ai', 'app:toggle-help', 'app:hide-bar', 'app:quit',
-    'app:collapse-bar', 'app:open-dict', 'app:raise-active-note', 'notes:menu',
+    'app:collapse-bar', 'app:open-dict', 'app:toggle-dict', 'app:raise-active-note', 'notes:menu',
     'timer:done', 'timer:pick',
     'bar:drag-start', 'bar:drag-move', 'bar:drag-end',
     'stt:pick', 'stt:stop', 'app:toggle-recycle',

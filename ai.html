@@ -8,20 +8,24 @@
   html, body { height: 100%; }
   body {
     font-family: "Segoe UI", system-ui, sans-serif;
-    background: transparent;
+    background: #1b1d21;
+    color: #e8eaed;
+    font-size: 13px;
     user-select: none;
+    border: 1px solid #3a3f47;
+    border-radius: 10px;
     overflow: hidden;
   }
 
   #shell {
     position: absolute;
-    inset: 10px;
+    inset: 0;
     display: flex;
     flex-direction: column;
-    background: rgba(24, 24, 28, .97);
-    border: 1px solid rgba(255, 255, 255, .14);
-    border-radius: 12px;
-    box-shadow: 0 14px 44px rgba(0, 0, 0, .45);
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
     overflow: hidden;
   }
 
@@ -623,7 +627,7 @@
       </div>
       <div class="field">
         <label for="sp-def-cue">Cue phrase (a sentence or name they say often)</label>
-        <input id="sp-def-cue" type="text" maxlength="120" placeholder="e.g. mera naam Rishu hai" />
+        <input id="sp-def-cue" type="text" maxlength="120" placeholder="e.g. My name is Rishu" />
       </div>
       <div class="row">
         <button id="sp-save" class="btn">Save speakers</button>
@@ -651,8 +655,8 @@
         </div>
       </div>
       <p class="hint" style="margin:2px 0 0">
-        <b>Only mic</b>: sirf aap (PU). <b>Only speaker</b>: sirf call (SU).
-        <b>Both</b>: dono — live call transcription.
+        <b>Only mic</b>: just you (PU). <b>Only speaker</b>: just the call (SU).
+        <b>Both</b>: both sides — live call transcription.
       </p>
     </div>
 
@@ -662,7 +666,7 @@
         <label>Speech language</label>
         <div class="row" style="gap:6px; flex-wrap:wrap" id="dict-lang-row">
           <button class="opt" data-lang="auto">🌐 Auto-detect</button>
-          <button class="opt" data-lang="hi">हिंदी / Hinglish</button>
+          <button class="opt" data-lang="hi">Hindi / Hinglish</button>
           <button class="opt" data-lang="en">English</button>
         </div>
       </div>
@@ -695,15 +699,15 @@
       <div class="field">
         <label>One note button — what should it do?</label>
         <div class="row" style="gap:6px; flex-wrap:wrap" id="dict-record-row">
-          <button class="opt" data-record="false">📝 Sirf transcription</button>
+          <button class="opt" data-record="false">📝 Transcription only</button>
           <button class="opt" data-record="true">🎙 Transcription + audio record</button>
         </div>
       </div>
       <p class="hint" style="margin:2px 0 0">
-        <b>Sirf transcription</b>: live text note me aata hai, koi audio file save nahi hoti (player off).
-        <b>Transcription + audio record</b>: live text ke saath
+        <b>Transcription only</b>: live text goes into the note; no audio file is saved (player off).
+        <b>Transcription + audio record</b>: along with live text,
         <b>Notes/live/&lt;note id&gt;/&lt;Note title&gt;.wav</b> (mic + speaker mixed when Both sides is on)
-        aur <b>&lt;Note title&gt;.transcript.md</b> bhi save hote hain — note ke top par ▶ Play se suno.
+        and <b>&lt;Note title&gt;.transcript.md</b> are saved too — listen from ▶ Play at the top of the note.
       </p>
       <div id="dict-last-recording" class="hint"></div>
     </div>
@@ -711,7 +715,7 @@
     <div class="card">
       <h3>Speaker names &amp; colours</h3>
       <p class="hint" style="margin:0">
-        PU / SU rename, colours aur the one definable user — <b>Speakers</b> tab me.
+        Rename PU / SU, change colours, and configure the one definable user — in the <b>Speakers</b> tab.
       </p>
     </div>
 
@@ -1130,7 +1134,7 @@
     const lm = { mic: 'Only mic (PU)', sys: 'Only speaker (SU)', both: 'Both sides' };
     const lg = { auto: 'Auto-detect', hi: 'Hindi/Hinglish', en: 'English' };
     $('dict-status').textContent =
-      `Current: ${lm[dictSettings.listener]} · ${lg[dictSettings.language]} · model ${dictSettings.model} · ${recOn ? 'transcription + audio record' : 'sirf transcription'}`;
+      `Current: ${lm[dictSettings.listener]} · ${lg[dictSettings.language]} · model ${dictSettings.model} · ${recOn ? 'transcription + audio record' : 'transcription only'}`;
   }
 
   async function loadDictModels() {
