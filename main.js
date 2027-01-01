@@ -2047,7 +2047,9 @@ function pushAiPrompts() {
 // Control bar
 // ---------------------------------------------------------------------------
 
-const BAR_W = 800;
+// Wide enough for every toolbar group plus the quit X and drag grip with
+// breathing room (measured content ~825px after History + Recycle buttons).
+const BAR_W = 860;
 const BAR_H = 52;
 const PILL_W = 52;
 const PILL_H = 44;
