@@ -334,4 +334,8 @@ Additional documentation lives in [`docs/`](docs/):
 
 ## License
 
+Released under the **MIT License** — see [`LICENSE`](LICENSE).
+
+Anyone is free to use, copy, modify, merge, publish, distribute, sublicense and sell copies of this software, **including for commercial purposes**, provided the copyright notice and permission notice are included in all copies or substantial portions of the software. The software is provided "as is", without warranty of any kind.
+
 MIT © [RishuBurnwal](https://github.com/RishuBurnwal)
