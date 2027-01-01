@@ -263,7 +263,7 @@ class CallSession:
             # One note-named WAV with whichever channels are active (both sides
             # mixed when listener=both). Saved beside the note, not in a temp dir.
             try:
-                mix = MixWavRecorder(self.note_audio_path)
+                mix = MixWavRecorder(self.note_audio_path, channels=self.active)
                 self._note_mix = mix
                 if "mic" in self.active:
                     self.mic_ch.recorder = ChannelRecorderAdapter(mix, "mic")

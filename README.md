@@ -214,13 +214,12 @@ Set **Dictation → Listener = Both sides** (or **Only speaker**) and start dict
 
 Each line is inserted with a coloured speaker label. Rename speakers, change their colours and configure a cue phrase under **AI → Speakers**.
 
-With **Session recording** enabled (default on), each session is saved to `Notes\Recordings\<note name + time>\`:
+Every **Rec** press saves audio in the note's own folder `Notes/live/<note id>/`:
 
-- `mic.wav` — your voice (PU)
-- `speaker.wav` — the other side (SU)
-- `transcript.md` — timestamped, speaker-labelled lines
+- `<Note title>.wav` — the recording, matching the listener mode: **Only mic (PU)** records only the microphone, **Only speaker (SU)** records only the speaker loopback, and **Both sides** records mic + speaker mixed together
+- `<Note title>.transcript.md` — timestamped, speaker-labelled lines
 
-Because the channels are captured separately, the voices never mix in the saved files.
+Starting recording on the same note again later appends the new audio chunks and transcript lines to the same files instead of overwriting the earlier recording.
 
 ---
 

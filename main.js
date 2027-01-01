@@ -3466,17 +3466,36 @@ function sttInstall() {
 // ---------------------------------------------------------------------------
 
 /** Where a note's audio lives: same Notes/live/<id>/ folder as note.md, named
- * after the note (safeFileName(title).wav). */
+ * after the note (safeFileName(title).wav). Once a note has a recording we
+ * keep using that same file so later sessions append to it instead of
+ * creating a second audio file. */
 function sttRecordingTarget(noteId) {
   const data = noteData.get(noteId) || { id: noteId };
   const dir = noteLiveDir(data);
-  const base = safeFileName(titleFor(data));
-  const audioFile = titledSavePath(dir, base, 'wav');
+  fs.mkdirSync(dir, { recursive: true });
+  const dirAbs = path.resolve(dir);
+  const inside = (p) => {
+    try {
+      const abs = path.resolve(p);
+      return abs.startsWith(`${dirAbs}${path.sep}`) && fs.existsSync(abs);
+    } catch (err) { return false; }
+  };
+  const named = path.join(dir, `${safeFileName(titleFor(data))}.wav`);
+  let audioFile = null;
+  if (data.audioFile && inside(data.audioFile)) audioFile = path.resolve(data.audioFile);
+  if (!audioFile && fs.existsSync(named)) audioFile = named;
+  if (!audioFile) {
+    try {
+      const existing = fs.readdirSync(dir).find((f) => /\.wav$/i.test(f));
+      if (existing) audioFile = path.join(dir, existing);
+    } catch (err) { /* folder unreadable: fall through to named path */ }
+  }
+  if (!audioFile) audioFile = named;
+  const base = path.basename(audioFile, path.extname(audioFile));
   return { dir, base, audioFile, title: titleFor(data) };
 }
 
 function sttPrepareRecording(noteId) {
-  if (sttSettings.recordSession === false) return null;
   try {
     const target = sttRecordingTarget(noteId);
     fs.mkdirSync(target.dir, { recursive: true });
@@ -3542,13 +3561,18 @@ function sttFinalizeRecording() {
   const rec = stt.sessionRecord;
   if (!rec) return;
   try {
-    const header = `# Note transcript — ${rec.base || 'note'}\n\nRecorded: ${new Date(rec.startedAt).toLocaleString()}\n\n`;
     const entries = rec.byKey ? [...rec.byKey.values()] : [];
     const body = entries.length
       ? entries.map((e) => `- **${e.stamp}** · **${e.who}:** ${e.text}`).join('\n')
       : '- (no speech captured)';
     const transcriptFile = path.join(rec.dir, `${rec.base || 'note'}.transcript.md`);
-    fs.writeFileSync(transcriptFile, `${header}${body}\n`, 'utf8');
+    const stamp = new Date(rec.startedAt).toLocaleString();
+    let existing = '';
+    try { existing = fs.readFileSync(transcriptFile, 'utf8'); } catch (err) { existing = ''; }
+    const next = existing.trim()
+      ? `${existing.replace(/\s+$/, '')}\n\n## Session — ${stamp}\n\n${body}\n`
+      : `# Note transcript — ${rec.base || 'note'}\n\n## Session — ${stamp}\n\n${body}\n`;
+    fs.writeFileSync(transcriptFile, next, 'utf8');
     sttAnnounceRecording();
     rec.lines = entries.length;
   } catch (err) {
@@ -3658,7 +3682,11 @@ function handleSttEvent(ev) {
       sttAnnounceRecording();
       break;
     case 'stopped':
-      sttFinalizeRecording();
+      // Only finalize the session whose stop we actually requested; an idle
+      // stop handshake must never clear a newer session's recording state.
+      if (stt.sessionRecord && stt.drainingNoteId === stt.sessionRecord.noteId) {
+        sttFinalizeRecording();
+      }
       sttFinishDrain();
       sttBroadcastState();
       break;
@@ -3854,7 +3882,9 @@ function sttToggle(noteId) {
     sttStop();
     return;
   }
-  sttStop();   // cleanly end any other note's session
+  if (stt.activeNoteId || stt.starting || stt.sessionRecord || stt.drainingNoteId) {
+    sttStop();   // cleanly end any other note's session
+  }
   // IMMEDIATE feedback: probe + model load can take tens of seconds on a
   // busy machine — the user must see "starting" the moment they tap.
   stt.activeNoteId = noteId;
@@ -3958,7 +3988,8 @@ async function sttStart(noteId, language, listener = 'both', keepActive = false)
     mode: stt.mode,
     // call mode captures only what the listener mode asks for
     channels: listener === 'mic' ? ['mic'] : listener === 'sys' ? ['sys'] : ['mic', 'sys'],
-    // One note-named WAV beside the note (PU + SU mixed when both are active).
+    // One note-named WAV beside the note (mic only / speaker only / both
+    // mixed, matching the listener mode). Later sessions append to this file.
     record_path: recording ? recording.audioFile : undefined,
   });
   sttBroadcastState();
@@ -3976,8 +4007,11 @@ function sttStop() {
   const rec = stt.sessionRecord;
   const oldNote = stt.activeNoteId || (rec && rec.noteId) || null;
   const running = !!(stt.proc && stt.proc.exitCode === null);
-  sttWrite({ type: 'stop' });   // engine flushes last utterance, closes WAV, drains, replies "stopped"
-  if (oldNote && running) stt.drainingNoteId = oldNote;
+  const hadSession = !!(stt.activeNoteId || stt.starting || rec || stt.drainingNoteId);
+  if (hadSession) {
+    sttWrite({ type: 'stop' }); // engine flushes last utterance, closes WAV, drains, replies "stopped"
+  }
+  if (oldNote && running && hadSession) stt.drainingNoteId = oldNote;
   if (rec) {
     if (!running) {
       sttFinalizeRecording();

@@ -1430,13 +1430,8 @@
 
   function updateRecButton() {
     if (sttMineState.running) return;
-    const rec = sttCfg.recordSession !== false;
-    recBtn.innerHTML = rec
-      ? '<span class="rec-ico">●</span> Rec'
-      : '<span class="rec-ico">●</span> Transcribe';
-    recBtn.title = rec
-      ? 'Transcribe + record audio (saves <note title>.wav + transcript beside the note)'
-      : 'Transcribe only — no audio file is saved';
+    recBtn.innerHTML = '<span class="rec-ico">●</span> Rec';
+    recBtn.title = 'Transcribe + record audio (saves <note title>.wav + transcript in the note folder; later sessions append to the same recording)';
   }
 
   function setSttRunning(on, starting) {

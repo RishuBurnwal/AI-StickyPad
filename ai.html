@@ -696,18 +696,13 @@
 
     <div class="card">
       <h3>Recording &amp; transcription</h3>
-      <div class="field">
-        <label>One note button — what should it do?</label>
-        <div class="row" style="gap:6px; flex-wrap:wrap" id="dict-record-row">
-          <button class="opt" data-record="false">📝 Transcription only</button>
-          <button class="opt" data-record="true">🎙 Transcription + audio record</button>
-        </div>
-      </div>
-      <p class="hint" style="margin:2px 0 0">
-        <b>Transcription only</b>: live text goes into the note; no audio file is saved (player off).
-        <b>Transcription + audio record</b>: along with live text,
-        <b>Notes/live/&lt;note id&gt;/&lt;Note title&gt;.wav</b> (mic + speaker mixed when Both sides is on)
-        and <b>&lt;Note title&gt;.transcript.md</b> are saved too — listen from ▶ Play at the top of the note.
+      <p class="hint" style="margin:0">
+        Every <b>Rec</b> press always saves audio along with live text:
+        <b>Only mic (PU)</b> saves mic audio only, <b>Only speaker (SU)</b> saves speaker audio only,
+        and <b>Both sides</b> saves mic + speaker mixed together.
+        The recording and transcript live in the note's own folder
+        <b>Notes/live/&lt;note id&gt;/&lt;Note title&gt;.wav</b> (and <b>&lt;Note title&gt;.transcript.md</b>),
+        and starting recording again later appends new chunks to the same file — listen from ▶ Play at the top of the note.
       </p>
       <div id="dict-last-recording" class="hint"></div>
     </div>
@@ -1127,14 +1122,10 @@
       }
       sel.value = dictSettings.model;
     }
-    const recOn = dictSettings.recordSession !== false;
-    document.querySelectorAll('#dict-record-row .opt').forEach((b) => {
-      b.classList.toggle('sel', (b.dataset.record === 'true') === recOn);
-    });
     const lm = { mic: 'Only mic (PU)', sys: 'Only speaker (SU)', both: 'Both sides' };
     const lg = { auto: 'Auto-detect', hi: 'Hindi/Hinglish', en: 'English' };
     $('dict-status').textContent =
-      `Current: ${lm[dictSettings.listener]} · ${lg[dictSettings.language]} · model ${dictSettings.model} · ${recOn ? 'transcription + audio record' : 'transcription only'}`;
+      `Current: ${lm[dictSettings.listener]} · ${lg[dictSettings.language]} · model ${dictSettings.model} · transcription + audio record`;
   }
 
   async function loadDictModels() {
@@ -1248,15 +1239,6 @@
         `Last recording: ${p.file || p.dir} (${p.lines || 0} lines)`;
     }
   });
-  document.querySelectorAll('#dict-record-row .opt').forEach((b) => {
-    b.onclick = () => {
-      const recOn = b.dataset.record === 'true';
-      dictSettings.recordSession = recOn;
-      renderDictation();
-      window.api.send('stt:settings:set', { recordSession: recOn });
-    };
-  });
-
   document.querySelectorAll('#dict-listener-row .opt').forEach((b) => {
     b.onclick = () => {
       dictSettings.listener = b.dataset.listener;
