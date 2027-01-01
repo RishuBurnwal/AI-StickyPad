@@ -1,207 +1,241 @@
 # AI-StickyPad
 
-Always-on-top desktop sticky notes for Windows with **AI rewrite / questions / generation**, **vision**, **global hotkeys**, **click-through mode**, **timers**, and **offline voice dictation + dual-channel call transcription** powered by faster-whisper. Built on Electron.
+**Always-on-top desktop sticky notes for Windows — with AI, vision, offline voice dictation and dual-channel call transcription.**
 
-**Author:** [RishuBurnwal](https://github.com/RishuBurnwal)
-**Repo:** https://github.com/RishuBurnwal/AI-StickyPad
+Built with Electron and faster-whisper. Notes stay on your desktop, AI calls use your own provider keys, and speech recognition runs fully offline on CPU.
+
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)](#requirements)
+[![Electron](https://img.shields.io/badge/Electron-33-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Author](https://img.shields.io/badge/GitHub-RishuBurnwal-181717?logo=github&logoColor=white)](https://github.com/RishuBurnwal)
+
+**Repository:** https://github.com/RishuBurnwal/AI-StickyPad
 
 ---
 
-## Launching
+## Table of contents
 
-Double-click **`Sticky Notes.vbs`** in this folder (no console window). Only one copy runs at a time. First time: `npm install`, then `npm start` or the VBS launcher.
+- [Highlights](#highlights)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Launcher menu (`main.py`)](#launcher-menu-mainpy)
+- [Features](#features)
+- [AI setup](#ai-setup)
+- [Voice dictation and call transcription](#voice-dictation-and-call-transcription)
+- [Global hotkeys](#global-hotkeys)
+- [Building installers](#building-installers)
+- [Updating from GitHub](#updating-from-github)
+- [Project structure](#project-structure)
+- [Data and storage](#data-and-storage)
+- [Troubleshooting](#troubleshooting)
+- [Documentation](#documentation)
+- [License](#license)
 
-Quit with the red `✕` on the control bar. To start with Windows: `Win+R` → `shell:startup` → drop a shortcut there. A small dark bar sits in the top-right. That bar is home base.
+---
+
+## Highlights
+
+| Area | What you get |
+| --- | --- |
+| **Notes** | Always-on-top windows, rich text, images, 7-colour palette + custom colours, line numbers, autosave, undo/redo, history |
+| **Default note** | Pinned first note that remembers its size and position, cannot be deleted and never duplicates |
+| **AI** | Ask questions, generate documents, rewrite or edit specific lines — with any OpenAI-compatible, Gemini or Anthropic model |
+| **Vision** | Attach or paste images; they are sent as real pixels to vision-capable models |
+| **Voice** | Offline Hindi / Hinglish / English dictation with live chunk streaming and background refinement |
+| **Call mode** | Transcribe both sides of Zoom / Meet / WhatsApp calls into separate speaker-labelled lines, with session recordings |
+| **Desktop control** | Global hotkeys, click-through mode, bar and per-note timers, hide/show all notes |
+| **Updates** | Built-in GitHub updater that hash-verifies every file and rewrites only what changed |
+
+---
+
+## Requirements
+
+- **Windows 10 or 11** (x64)
+- **Node.js 18+** with npm
+- **Python 3.10+** with pip (only for offline speech recognition)
+- Internet access for AI features and the initial dependency download
+
+---
+
+## Quick start
+
+```bat
+git clone https://github.com/RishuBurnwal/AI-StickyPad.git
+cd AI-StickyPad
+python main.py
+```
+
+Press **Enter** (or choose **1**) to start the app. On a fresh clone, choose **2** once to install all Node packages, Python speech packages and speech models.
+
+You can also double-click **`Sticky Notes.vbs`** to launch without a console window. Only one copy runs at a time.
+
+A compact dark control bar appears in the top-right corner. It is the home base for new notes, AI, history, voice, timers and settings.
+
+---
+
+## Launcher menu (`main.py`)
+
+`main.py` is the single entry point for running, installing, updating and building the app.
+
+| Option | Action |
+| --- | --- |
+| **1** | Run the app directly — starts Electron immediately, no repeated dependency checks (default on Enter) |
+| **2** | Full setup — installs npm packages, Python speech packages (`numpy`, `faster-whisper`, `silero-vad`, `sounddevice`, `soundcard`), the `small` speech model and Silero VAD, then verifies the runtime |
+| **3** | Update from GitHub — downloads the latest tree, compares SHA hashes and rewrites **only** changed or missing files (each download is hash-verified before writing) |
+| **4** | Build the NSIS installer into `output/` |
+| **5** | Build the portable EXE into `output/` |
+| **0** | Exit |
+
+The updater reads the repository URL from your local git `origin` remote (falling back to `https://github.com/RishuBurnwal/AI-StickyPad.git`) and stores its last-known state in `.update-state.json`.
+
+> **Note:** Option 3 treats GitHub as the source of truth. Commit and push local changes before updating, otherwise uncommitted edits to tracked files will be replaced.
 
 ---
 
 ## Features
 
 ### Notes
-- Always-on-top notes (pin off = normal window), drag the top strip to move, drag any edge/corner to resize
-- Rich text: bold, italic, underline, strike, highlights, font size (`Aa`, `Ctrl+B`, `Ctrl+H`, Ctrl+wheel)
-- Pictures: file picker, paste, drag-and-drop
-- 7-colour palette; title field names the window and exported files
-- Line-number gutter (Notepad++ style: unselectable, aligned to each line)
-- Instant autosave of live markdown to `Notes/live/<id>/note.md` (+ `img/`)
-- **Default note**: the first note has a `Default` badge and a lock. It always reopens at the same size and place, cannot be deleted, and never duplicates on restart. `＋` makes normal notes you can delete
-- Undo / redo (`↶ ↷`) for typing and AI applies; two-step delete; History (`Ctrl+Alt+D`)
 
-### AI (`✦` on the bar or a note, or `Ctrl+Alt+Y`)
+- Always-on-top notes; turn the pin off to use a normal window
+- Drag the top strip to move, drag any edge or corner to resize
+- Rich text: bold, italic, underline, strike, highlights, font sizes (`Aa`, `Ctrl+B`, `Ctrl+H`, `Ctrl` + mouse wheel)
+- Images via file picker, paste or drag-and-drop
+- 7 preset colours, custom background and text colours, and random colours
+- Title field names the window and exported files
+- Line-number gutter aligned to each line
+- Instant autosave of live Markdown to `Notes/live/<id>/note.md` (with `img/` alongside)
+- **Default note** with a `Default` badge and lock: restores at the same size and place, cannot be deleted, never duplicates on restart
+- Notes switcher in the header, history pin/reorder, and two-step delete
+- Undo / redo (`↶` `↷`) for typing and AI results
 
-Every AI action calls the **cloud API** (Gemini, Groq, NVIDIA NIM, OpenAI, Perplexity or a custom OpenAI-compatible endpoint). An offline draft is **not** written unless you explicitly turn on **Offline fallback** in Settings.
+### AI assistant
 
-Three request modes:
+Open the AI panel with `✦` on the bar or a note, or press `Ctrl+Alt+Y`. Every request goes to the configured cloud provider; an offline draft is never written unless **Offline fallback** is explicitly enabled in Settings.
 
-| Request | What happens |
+| Request type | Behaviour |
 | --- | --- |
-| Question on a non-empty note (`What is 2+2?`, `explain this`, `kya hai?`) | API is called in **answer mode**. The answer is appended below the note after a `---` rule; the note is kept. |
-| Generation (`write a haiku`, `draft a leave mail`, empty note) | API is called in **document mode**. The generated document replaces the note (undoable with `↶`). |
-| Rewrite / cite lines (`shorten line 2`, `summarize`) | API is called in **rewrite** or **lines** mode. The reply replaces the note or only the cited lines. |
+| Question on a non-empty note (`What is 2+2?`, `explain this`, `kya hai?`) | **Answer mode** — the reply is appended below the note after a horizontal rule |
+| Generation (`write a haiku`, `draft a leave mail`, empty note) | **Document mode** — the generated text replaces the note (undoable) |
+| Rewrite or targeted edit (`shorten line 2`, `summarize`) | **Rewrite / lines mode** — replaces the note or only the cited lines |
 
-- **Soul** — always prepended to every request. The default Soul defines the assistant identity, language matching (English/Hindi/Hinglish), question answering, document writing, fact-preserving editing, image-path safety and privacy rules. Edit it in **AI → Settings → Soul** (`Notes/Prompt/soul/Soul.md`) or add extra `.md` files there.
-- **Skills** — reusable prompts (folder `skills`). Built-in skills ship ready and are editable/deletable: **Summarize**, **Action items**, **Rewrite clearly**, **Draft reply**, **Translate Hindi**.
-- **Models manager** — **AI → Settings → Models** ships ready profiles for **ChatGPT** (OpenAI), **Gemini**, **Claude** (Anthropic), **Groq**, **NVIDIA NIM** and **Perplexity**. Click **Use** to activate one, or **Edit** to change its name, model ID, API key, base URL, context window, max output, thinking effort and image support. **+ Add model** creates any OpenAI-compatible, Anthropic or Gemini endpoint. Inside the editor, **Fetch models** loads live model IDs from the provider, the model dropdown filters as you type, and you can type a custom model ID and press **Save model**. The key is stored in `.env` and shown only masked; **Remove saved key** deletes it.
-- **Custom prompt** — **Enter** sends, **Ctrl+Enter** new line, unsent draft survives clicking outside.
-- Images are sent as **real pixels** (Gemini `inlineData` / OpenAI `image_url`); markdown `![name](img/file)` in the reply reloads the file in the note.
-- The status line shows exactly which provider/model answered, e.g. `Done via gemini/gemini-2.5-flash in 1204 ms (answer added below the note)`.
-- API failures are shown as real errors. The note is **not** changed when the API fails (with Offline fallback off).
+- **Soul** — system prompt prepended to every request. Edit it in **AI → Settings → Soul** (`Notes/Prompt/soul/Soul.md`) or add extra `.md` files there.
+- **Skills** — reusable prompts stored under `Notes/Prompt/skills/`. Built-in skills include Summarize, Action items, Rewrite clearly, Draft reply and Translate Hindi.
+- **Models manager** — ready profiles for OpenAI (ChatGPT), Gemini, Anthropic (Claude), Groq, NVIDIA NIM and Perplexity, plus custom OpenAI-compatible, Anthropic and Gemini endpoints. Supports live **Fetch models**, context window, max output, thinking effort and image capability per profile.
+- **Custom prompt** — `Enter` sends, `Ctrl+Enter` inserts a new line; unsent drafts survive clicking outside.
+- **Vision** — images are sent as real pixels (Gemini `inlineData`, OpenAI `image_url`); Markdown image references in replies are reloaded into the note.
+- **Transparency** — the status line reports the provider, model and latency; API errors are shown instead of silently producing fake drafts.
 
-#### API flow
+### Export
 
-```
-note.html  ✦ prompt / skill
-   │  window.api.invoke('ai:run', { prompt })
-   ▼
-main.js  ipcMain.handle('ai:run')
-   ├─ build prompt: soul + note context + images + USER_TASK
-   ├─ mode: lines | answer | document | rewrite
-   ├─ aiChat(provider, model)
-   │     ├─ keys: PROVIDER_API_KEY, _2, _3, _4  → next key on auth/429/5xx
-   │     └─ models: chosen model → provider alts on 404/410/429/5xx
-   ├─ aiChatWithFallback(autoFallback)  → next provider that has a key
-   ├─ offline draft ONLY if offlineFallback === true
-   └─ returns { ok, html, markdown, mode, usedProvider, usedModel, latencyMs }
-   ▼
-note.html  applyAiResult()  (append for answer, replace for document/rewrite)
-```
+Save notes as Markdown, PDF, JSON, HTML or plain text under `Notes/saved/<format>/`. Saving the same title overwrites the same file instead of creating duplicates, and identical files are skipped.
 
-#### API keys
+### Click-through and timers
 
-Keys live in `.env` at the project root (never committed). Manage them in **AI → Settings → Keys** and test with **Test**.
-
-| Provider | Env variable | Default model (Dec 2026) |
-| --- | --- | --- |
-| Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` (alts: `gemini-flash-lite-latest`, `gemini-2.0-flash`) |
-| Anthropic (Claude) | `ANTHROPIC_API_KEY` | `claude-sonnet-4-5` |
-| Groq | `GROQ_API_KEY` | `llama-3.1-8b-instant` |
-| NVIDIA NIM | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-lightning-30b-a3b` (alts: `z-ai/glm-5.3-flash`, `qwen/qwen4-35b-a3b`, `google/gemma-3-4b-it`) |
-| OpenAI | `OPENAI_API_KEY` | `gpt-4o-mini` |
-| Perplexity | `PERPLEXITY_API_KEY` | `sonar` |
-| Custom (OpenAI-compatible) | `CUSTOM_API_KEY` + base URL, or a Models profile key (`MODEL_API_KEY`, `MODEL_API_KEY_2`, …) | set in Settings |
-
-Saved model profiles live in the app store (`%APPDATA%\ai-stickypad\`), with keys kept in `.env`. A profile can use any protocol listed above and overrides the legacy quick provider switch while active.
-
-Notes:
-- Extra keys: append `_2`, `_3`, `_4` (e.g. `GEMINI_API_KEY_2`).
-- Old NVIDIA default `meta/llama-3.1-8b-instruct` is gone from NVIDIA's live model list (HTTP 410); the current default + model alternatives are tried automatically.
-- If every configured key is rejected, the app now shows the provider's error (e.g. `API key rejected... Provider said: API key not valid`) instead of silently writing a fake offline draft.
-
-### Export (`💾`)
-Markdown, PDF, JSON, HTML, plain text under `Notes/saved/<format>/`. **Same title overwrites the same file** — no `Note (2).md` spam. Identical files are skipped.
+- `Ctrl+Alt+T` makes notes click-through while the bar stays interactive
+- Bar timer and per-note timers use wall-clock deadlines and survive restarts
 
 ---
 
-## Ultron-style chunk streaming (voice → note live)
+## AI setup
 
-Voice is processed **while you speak**, in overlapping chunks, like the Ultron pipeline:
+API keys are stored in `.env` at the project root (never committed; see `.env.example`). You can also manage and test keys from **AI → Settings → Keys**.
 
-```
-microphone / loopback frames (16 kHz)
-   │
-   ├─ Silero VAD (speech start / end, 800 ms pause ends an utterance, 0.24 s preroll, 20 s max)
-   │
-   ├─ ChunkStream: overlapping windows
-   │     first cut ~0.7 s ──► 1.4 s window, 0.9 s step (0.5 s overlap)
-   │
-   ├─ LIVE pass   : faster-whisper tiny  → emits `chunk` (new words) + `partial`
-   │                text appears in the note immediately (~0.6–0.9 s per chunk)
-   │
-   ├─ FINAL pass  : remaining tail cut → merged with previous chunks (exact + fuzzy overlap)
-   │                NO words are lost on long utterances; emits `final`
-   │
-   └─ REFINE pass : background faster-whisper small on the full utterance
-                    replaces the same block with a corrected sentence (`refine`)
-```
+| Provider | Environment variable | Default model |
+| --- | --- | --- |
+| Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` (alternatives: `gemini-flash-lite-latest`, `gemini-2.0-flash`) |
+| Anthropic (Claude) | `ANTHROPIC_API_KEY` | `claude-sonnet-4-5` |
+| Groq | `GROQ_API_KEY` | `llama-3.1-8b-instant` |
+| NVIDIA NIM | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-lightning-30b-a3b` (alternatives: `z-ai/glm-5.3-flash`, `qwen/qwen4-35b-a3b`, `google/gemma-3-4b-it`) |
+| OpenAI | `OPENAI_API_KEY` | `gpt-4o-mini` |
+| Perplexity | `PERPLEXITY_API_KEY` | `sonar` |
+| Custom (OpenAI-compatible) | `CUSTOM_API_KEY` + base URL, or profile key `MODEL_API_KEY`, `MODEL_API_KEY_2`, … | configured in Settings |
 
-- **Ultron comparison:** Ultron ends an utterance on a 1.6 s pause and re-reads a growing tail. AI-StickyPad uses the same overlap + partial/final/refine design but a shorter **800 ms** pause and incremental chunk-stitch, so text shows up faster in notes (first live words ≈ 1.6 s after speech starts; measured live chunk avg ≈ 0.84 s in the file demo).
-- **Auto language** locks to `hi` or `en` from the first confident chunk; Hindi/Hinglish uses a mixed prompt so Hindi stays Devanagari and English stays Latin.
-- **Event protocol:** main.js forwards `stt:chunk`, `stt:final`, `stt:refine` (preload allowlist + `note.html`). Note blocks are keyed `ch:utt` (channel + utterance), so mic and system audio never overwrite each other.
-- **Tunables** (env or Settings): `STT_LIVE_MODEL` (default `tiny`), `STT_MODEL` (quality refine, default `small`), `STT_LIVE_WINDOW_S=1.4`, `STT_LIVE_STEP_S=0.9`, `STT_FIRST_CUT_S=0.7`, `STT_REFINE_MAX_S=15`.
+Additional keys can be appended with `_2`, `_3`, `_4` (for example `GEMINI_API_KEY_2`). On auth, rate-limit or model-availability errors the app tries the next configured key or model, then the next provider that has a valid key.
 
-### Offline dictation (`🎤` on a note)
+Model profiles are stored in the Electron user data folder (`%APPDATA%\ai-stickypad\`), while secret keys remain in `.env`.
 
-Speech-to-text runs **entirely on your machine** — Hindi, Hinglish (code-switched) and English, no internet, no GPU, no cloud. Tap `🎤` on any note → speak (tap again to stop). Mode & language live on **bar → 🎙 → Dictation tab** (defaults: both sides + auto-detect). While an AI answer is in flight, starting to speak **cancels it instantly** (barge-in).
+---
 
-**One-click install:** open **AI (✦) → Dictation tab → Faster-whisper install** and press **Install faster-whisper** once. It finds a Python with pip, installs the packages, downloads the models (default `small` + live `tiny`) and the Silero VAD file, with live progress. CLI alternative:
+## Voice dictation and call transcription
+
+Speech-to-text runs **entirely on your machine** using **faster-whisper** (INT8, CPU) and **Silero VAD**. No GPU, no internet and no cloud service is required.
+
+### One-click install
+
+Open **AI → Dictation → Faster-whisper install** and press **Install faster-whisper**. The installer finds a Python with pip, installs the packages, downloads the models (`small` for refinement, `tiny` for live streaming) and Silero VAD, with progress shown in the UI.
+
+Command-line alternative:
 
 ```bat
-python stt\setup.py          :: or:  python main.py  →  option 4
-python stt\setup.py --check  :: verify deps + models
+python stt\setup.py
+python stt\setup.py --check
 ```
 
-`STT_PYTHON` points at the interpreter that has the dependencies if you have several.
+Set `STT_PYTHON` if you have multiple Python installations and need to choose a specific interpreter.
 
-### Call mode 📞 — transcribe Zoom / Meet / WhatsApp calls (PU + SU)
+### Live chunk streaming
 
-Set **bar → 🎙 → Dictation tab → Listener = Both sides** (or Only speaker), then tap `🎤` on a note. Two independent channels run at once:
+Voice is processed while you speak using overlapping chunks:
 
-- **PU (Primary User)** — your microphone (label default **User**)
-- **SU (Secondary User)** — far side of the call, captured digitally from the system mixer (WASAPI loopback via `soundcard`), so it works with any call app and never shares a channel with your voice (label default **Speaker**)
+```text
+microphone / loopback frames (16 kHz)
+   │
+   ├─ Silero VAD (speech start/end, 800 ms pause, 0.24 s preroll, 20 s max)
+   │
+   ├─ ChunkStream: first cut ~0.7 s → 1.4 s window, 0.9 s step (0.5 s overlap)
+   │
+   ├─ LIVE pass   : faster-whisper tiny → emits `chunk` + `partial` (text appears immediately)
+   ├─ FINAL pass  : remaining tail merged with previous chunks (exact + fuzzy overlap)
+   └─ REFINE pass : background faster-whisper small corrects the full utterance
+```
 
-Each line lands in the note with a coloured speaker label. **AI → Speakers**: rename PU/SU once (updates every note), per-speaker colours, and one definable user singled out by a cue phrase.
+- Auto language locks to `hi` or `en` from the first confident chunk; mixed Hindi/Hinglish prompts keep Hindi in Devanagari and English in Latin script
+- Event protocol: `stt:chunk`, `stt:final` and `stt:refine` forwarded through the preload allowlist to `note.html`
+- Blocks are keyed `ch:utt` (channel + utterance), so microphone and system audio never overwrite each other
+- Tunables: `STT_LIVE_MODEL` (default `tiny`), `STT_MODEL` (default `small`), `STT_LIVE_WINDOW_S=1.4`, `STT_LIVE_STEP_S=0.9`, `STT_FIRST_CUT_S=0.7`, `STT_REFINE_MAX_S=15`
 
-**Meeting / session recording:** with **Session recording** on (Dictation tab, default on), every session saves to `Notes\Recordings\<note name + time>\`:
+### Dictation
+
+Tap `🎤` on any note and speak; tap again to stop. Mode and language are configured under **bar → 🎙 → Dictation** (defaults: both sides, auto-detect). Starting to speak while an AI answer is in flight cancels the request immediately (barge-in).
+
+### Call mode (PU + SU)
+
+Set **Dictation → Listener = Both sides** (or **Only speaker**) and start dictation on a note. Two independent channels run simultaneously:
+
+- **PU (Primary User)** — your microphone (default label **User**)
+- **SU (Secondary User)** — the far side of the call, captured digitally from the system mixer via WASAPI loopback (`soundcard`)
+
+Each line is inserted with a coloured speaker label. Rename speakers, change their colours and configure a cue phrase under **AI → Speakers**.
+
+With **Session recording** enabled (default on), each session is saved to `Notes\Recordings\<note name + time>\`:
 
 - `mic.wav` — your voice (PU)
 - `speaker.wav` — the other side (SU)
-- `transcript.md` — timestamped speaker-labelled lines
+- `transcript.md` — timestamped, speaker-labelled lines
 
-Channels are separate at capture time, so the voices never mix in the saved files — no frequency filter is needed.
-
-Engine: **faster-whisper** (INT8, CPU) + **Silero VAD**, MIT-licensed, cached in `stt\models\` (≈150 MB total — see `stt\models\README.md`). The original spec named Moonshine, but Moonshine is English-only ASR, so a Hindi/Hinglish engine meeting "offline + CPU + quantized" was chosen instead.
+Because the channels are captured separately, the voices never mix in the saved files.
 
 ---
 
-## Faster-whisper demo test
-
-```bat
-:: 1) Environment + chunking + model self-test
-py -3.14 stt\engine.py --self-test
-
-:: 2) Real speech WAV through the full Ultron-style live chunk pipeline
-py -3.14 stt\engine.py --file stt_test.wav --language en --chunked
-```
-
-Measured on 2026-12-24 (`stt_test.wav` = 10.77 s English SAPI speech, CPU int8):
-
-| Check | Result |
-| --- | --- |
-| `--self-test` | ALL PASS (imports, chunking, overlapping live chunks, overlap merge, grammar, VAD, model load + silence) |
-| Full-file pass (`small`) | 10767.8 ms audio → 3707.0 ms, RTF 0.344; text exact: "Hello, this is a test of live transcription. Today we discuss the project status and next steps. Please share the report before the meeting ends." |
-| Streaming live chunks | 3 utterances, 11 live chunks, chunk avg **838.4 ms**, max 1906.1 ms; tiny live / small refine |
-| Background refine | corrected "Hello. This is a test. of live transcript." → **"Hello, this is a test of live transcription."** and "Today we... discuss the project. status n next. steps. Thanks." → **"Today we discuss the project status and next steps."** |
-| Dual channel (`call.py`, mic=PU / sys=SU) | texts separated, both sides complete; recorded `mic.wav` = 10.77 s (172284 frames) |
-| Auto language | locked to `en` on English audio (live Hindi speech not tested — only English SAPI voices installed) |
-
-Evidence JSON: `memory/evidence/FEATURE-014-*.json` and `FEATURE-013-*.json`.
-
----
-
-## Click-through & timers
-
-- `Ctrl+Alt+T` — mouse passes through notes; bar stays clickable
-- Bar timer + per-note timers (wall-clock deadline, survives restart)
-
----
-
-## Hotkeys (global)
+## Global hotkeys
 
 | Hotkey | Action |
 | --- | --- |
 | `Ctrl+Alt+M` | New note |
 | `Ctrl+Alt+H` | Hide / show all notes |
-| `Ctrl+Alt+T` | Click-through |
-| `Ctrl+Alt+B` | Hide / show the bar |
-| `Ctrl+Alt+D` | History |
-| `Ctrl+Alt+/` | Cheat sheet |
-| `Ctrl+Alt+Y` | AI window |
+| `Ctrl+Alt+T` | Toggle click-through mode |
+| `Ctrl+Alt+B` | Hide / show the control bar |
+| `Ctrl+Alt+D` | Open history |
+| `Ctrl+Alt+Y` | Open the AI window |
+| `Ctrl+Alt+/` | Open the cheat sheet |
 
-Hotkeys avoid Latvian AltGr letters. Cheat sheet: `?` on the bar.
+Hotkeys avoid AltGr letter combinations used by Latvian keyboards. The cheat sheet is also available from the `?` button on the bar.
 
 ---
 
-## Build
+## Building installers
+
+Build from the launcher menu (**4** for the NSIS installer, **5** for the portable EXE) or directly with npm:
 
 ```bat
 npm install
@@ -210,44 +244,94 @@ npm run dist
 npx electron-builder --win nsis
 ```
 
-Or `python main.py` (run / portable EXE / NSIS installer). Output is `dist\` as **AI-StickyPad**.
+`main.py` writes both build targets into `output/` at the project root:
+
+- `output/AI-StickyPad Setup <version>.exe` — NSIS installer (custom install directory allowed)
+- `output/AI-StickyPad <version>.exe` — portable executable
 
 ---
 
-## Layout
+## Updating from GitHub
 
-| Path | What |
+Choose **3** in `main.py`:
+
+1. Fetches the latest tree from the repository's `origin` remote (GitHub API).
+2. Compares each remote file's git blob SHA against the local file (normalising CRLF/LF for text files).
+3. Downloads only files that changed or are missing.
+4. Verifies every download's hash before writing, and writes atomically via temporary files.
+5. Records the last synced state in `.update-state.json`.
+
+If nothing changed, the updater reports **Already up to date** and leaves all files untouched.
+
+---
+
+## Project structure
+
+```text
+AI-StickyPad/
+├─ main.py                 Launcher menu: run, install, GitHub updater, build installer/portable
+├─ main.js                 Electron main process: windows, IPC, AI providers, STT host, recordings
+├─ preload.js              Role-based IPC allowlist for note / bar / ai / history / help
+├─ note.html               Note UI: editor, AI popup, live transcription blocks, dictation
+├─ bar.html                Control bar UI
+├─ ai.html                 AI window: Settings, Models, Keys, Speakers, Dictation, install card
+├─ help.html               Cheat sheet
+├─ history.html            History window
+├─ timer-core.js           Shared timer logic
+├─ Sticky Notes.vbs / .cmd Windows launchers
+├─ docs/                   Project documentation
+├─ stt/
+│  ├─ engine.py            faster-whisper sidecar: VAD, ChunkStream, Dictation, self-test
+│  ├─ call.py              Dual-channel call session (mic PU + loopback SU)
+│  ├─ setup.py             One-click dependency and model installer
+│  ├─ requirements.txt
+│  ├─ utils/               Preprocessing, chunking, streaming merge, grammar fix, recording
+│  └─ models/              Downloaded speech models (git-ignored)
+├─ Notes/                  Live notes, prompts, saved exports, history, recordings (git-ignored)
+├─ output/                 Built installers and portable EXEs (git-ignored)
+├─ .env.example            Template for API keys
+└─ package.json            Electron app manifest and build configuration
+```
+
+---
+
+## Data and storage
+
+| Location | Contents |
 | --- | --- |
-| `main.js` | Electron main: windows, IPC, AI providers/fallback, STT sidecar host, recordings |
-| `preload.js` | Role-based IPC allowlist (note / bar / ai / history / help) |
-| `note.html` | Note UI, AI popup/run/apply, live chunk blocks, dictation |
-| `ai.html` | AI window: Settings, Speakers, Dictation, install card |
-| `stt/engine.py` | faster-whisper sidecar: VAD, ChunkStream, Dictation, `--self-test`, `--file ... --chunked` |
-| `stt/call.py` | Dual-channel CallSession (PU mic + SU loopback) |
-| `stt/utils/streaming.py` | `ChunkStream` + exact/fuzzy `merge_overlap` |
-| `stt/utils/recording.py` | `WavRecorder` for session WAVs |
-| `stt/setup.py` | One-click install + `--check` |
-| `Notes/live/<id>/note.md` | Instant markdown + `img/` (git-ignored) |
-| `Notes/Prompt/soul/` | Soul (every AI call) |
-| `Notes/Prompt/skills/` | Reusable skills |
-| `Notes/saved/<format>/` | 💾 exports (one file per title) |
-| `Notes/Recordings/<name + time>/` | `mic.wav`, `speaker.wav`, `transcript.md` |
-| `Notes/history/` | Deleted-note copies |
-| `stt/models/` | Speech models downloaded by setup — git-ignored, never shipped |
-| `.env` | API keys — never committed |
-| `%APPDATA%\ai-stickypad\` | Window + settings store (Electron userData) |
+| `Notes/live/<id>/note.md` + `img/` | Live autosaved notes and images |
+| `Notes/Prompt/soul/` | Soul system prompt |
+| `Notes/Prompt/skills/` | Reusable AI skills |
+| `Notes/saved/<format>/` | Exported notes |
+| `Notes/history/` | Copies of deleted notes |
+| `Notes/Recordings/<name + time>/` | Call session WAV files and transcripts |
+| `stt/models/` | Speech models downloaded by setup (never committed) |
+| `.env` | API keys (never committed) |
+| `%APPDATA%\ai-stickypad\` | Electron window and settings store |
 
 ---
 
 ## Troubleshooting
 
-- **"API key rejected (invalid or revoked)"** — the key itself is dead; create a new one with the provider, add it under **AI → Settings → Keys**, press **Test**. Other providers are not used for an auth failure on the chosen one unless a valid fallback provider key exists.
-- **"Model gone or unavailable (HTTP 410)"** — the provider removed that model; the app tries the current alternatives automatically, and you can pick a live model from **Fetch models**.
-- **`fetch failed` / "Could not reach the AI provider"** — network, DNS, proxy, or a wrong Custom base URL.
-- **No text while speaking** — check **AI → Dictation → Faster-whisper install** status, and that `.env`-independent local models exist under `stt\models\` (`py -3.14 stt\setup.py --check`).
+| Problem | Solution |
+| --- | --- |
+| `Electron is not installed yet` | Run `python main.py` and choose **2** (Install everything) once |
+| `API key rejected (invalid or revoked)` | Create a new key with the provider and add it under **AI → Settings → Keys**, then press **Test** |
+| `Model gone or unavailable (HTTP 410)` | The provider removed that model; pick a live model with **Fetch models** or use the automatic alternatives |
+| `fetch failed` / `Could not reach the AI provider` | Check network, DNS, proxy settings or the custom base URL |
+| No text while speaking | Check **AI → Dictation → Faster-whisper install**, then run `python stt\setup.py --check` |
+| Updater replaced local edits | The updater treats GitHub as the source of truth; commit and push changes before running option **3** |
+
+---
+
+## Documentation
+
+Additional documentation lives in [`docs/`](docs/):
+
+- [`docs/AGENTS.md`](docs/AGENTS.md), [`docs/CLAUDE.md`](docs/CLAUDE.md), [`docs/GEMINI.md`](docs/GEMINI.md) — agent and contributor notes
 
 ---
 
 ## License
 
-MIT © RishuBurnwal
+MIT © [RishuBurnwal](https://github.com/RishuBurnwal)

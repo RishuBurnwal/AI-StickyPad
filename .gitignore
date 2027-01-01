@@ -22,13 +22,9 @@ stt/models/*
 __pycache__/
 *.pyc
 
-playwright-report/
-test-results/
-graphify-out/
 memory/
 .ohmyagent/
 .claude/
-project-audit/
 
 .update-state.json
 *.update-tmp

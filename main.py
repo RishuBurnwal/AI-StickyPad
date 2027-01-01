@@ -216,7 +216,7 @@ def option_install() -> None:
     step("FULL INSTALLATION - all libraries, speech models and runtime")
     ok = True
 
-    # --- Node.js + npm packages (electron, playwright, builder) ---
+    # --- Node.js + npm packages (electron, builder) ---
     if ensure_node():
         print("\nInstalling npm packages...")
         if run([NPM, "install", "--no-audit", "--no-fund"]) == 0 and ELECTRON_EXE.is_file():
