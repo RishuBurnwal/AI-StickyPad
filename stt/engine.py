@@ -102,13 +102,39 @@ LANGUAGE_HINTS = {
     # it keeps code-switched words (market, call) acceptable in Latin.
     "hi": "यह हिंदी और English मिली-जुली बातचीत है।",
 }
-MODELS = ("tiny", "base", "small")
+# Every model id faster-whisper 1.2.x knows, mapped to its Hugging Face repo
+# (the local cache folder is models--<owner>--<name>). Kept in sync with
+# main.js STT_MODEL_REPOS and stt/setup.py MODEL_REPOS.
+MODEL_REPOS = {
+    "tiny.en": "Systran/faster-whisper-tiny.en",
+    "tiny": "Systran/faster-whisper-tiny",
+    "base.en": "Systran/faster-whisper-base.en",
+    "base": "Systran/faster-whisper-base",
+    "small.en": "Systran/faster-whisper-small.en",
+    "small": "Systran/faster-whisper-small",
+    "medium.en": "Systran/faster-whisper-medium.en",
+    "medium": "Systran/faster-whisper-medium",
+    "large-v1": "Systran/faster-whisper-large-v1",
+    "large-v2": "Systran/faster-whisper-large-v2",
+    "large-v3": "Systran/faster-whisper-large-v3",
+    "large": "Systran/faster-whisper-large-v3",
+    "distil-large-v2": "Systran/faster-distil-whisper-large-v2",
+    "distil-medium.en": "Systran/faster-distil-whisper-medium.en",
+    "distil-small.en": "Systran/faster-distil-whisper-small.en",
+    "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+    "distil-large-v3.5": "distil-whisper/distil-large-v3.5-ct2",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+}
+MODELS = tuple(MODEL_REPOS.keys())
 # Default matches stt/setup.py (and main.js) so the one-click installer and
 # the engine always use the same model. STT_MODEL can override per machine.
 DEFAULT_MODEL = "small"
-# Live chunks use tiny: measured 0.6 s per 1.4 s chunk vs 3.4 s for small on a
-# CPU-only machine — fast enough to keep up with two channels at once.
-LIVE_MODEL = os.environ.get("STT_LIVE_MODEL", "tiny")
+# The user-picked model drives BOTH live chunks and the final/refine pass.
+# (Previously live chunks were forced onto tiny, which made base/small choices
+# look bad — tiny mangled Devanagari in every live block.) An explicit
+# STT_LIVE_MODEL still overrides for low-end machines.
+LIVE_MODEL = os.environ.get("STT_LIVE_MODEL", "")
 
 
 def log(*args: object) -> None:
@@ -147,7 +173,10 @@ class Transcriber:
 
     def __init__(self, model_name: str = DEFAULT_MODEL) -> None:
         self.model_name = model_name if model_name in MODELS else DEFAULT_MODEL
-        self.live_model_name = LIVE_MODEL if LIVE_MODEL in MODELS else "tiny"
+        if LIVE_MODEL and LIVE_MODEL in MODELS:
+            self.live_model_name = LIVE_MODEL
+        else:
+            self.live_model_name = self.model_name
         self._model = None
         self._live_model = None
         self.auto_lang = None
@@ -157,7 +186,9 @@ class Transcriber:
     def _downloaded(model_name: str) -> bool:
         if not MODELS_DIR.is_dir():
             return False
-        return any(MODELS_DIR.glob(f"models--Systran--faster-whisper-{model_name}*"))
+        repo = MODEL_REPOS.get(model_name) or f"Systran/faster-whisper-{model_name}"
+        prefix = "models--" + repo.replace("/", "--")
+        return any(MODELS_DIR.glob(prefix + "*"))
 
     def _load_named(self, name: str):
         from faster_whisper import WhisperModel
@@ -169,7 +200,7 @@ class Transcriber:
         # faster-whisper prints download progress to stdout, which would
         # corrupt the JSON protocol — route it to stderr while loading.
         real_stdout = sys.stdout
-        threads = max(2, min(8, (os.cpu_count() or 4) - 1))
+        threads = min(16, max(4, os.cpu_count() or 4))
         try:
             sys.stdout = sys.stderr
             return WhisperModel(
@@ -202,7 +233,8 @@ class Transcriber:
     def reset_auto(self) -> None:
         self.auto_lang = None
 
-    def transcribe(self, audio: np.ndarray, language: str = "hi", live: bool = False) -> str:
+    def transcribe(self, audio: np.ndarray, language: str = "hi", live: bool = False,
+                   beam: int | None = None) -> str:
         if live:
             self.load_live()
             model = self._live_model
@@ -225,11 +257,14 @@ class Transcriber:
         prompt = LANGUAGE_HINTS.get("hi") if lang_arg == "hi" else None
 
         t0 = time.perf_counter()
+        # Live partials stay beam 1 for latency; background refine uses beam 2
+        # (faster than 3, still better than live beam 1); default non-live is 3.
+        beam_size = beam if beam in (1, 2, 3, 4, 5) else (1 if live else 3)
         segments, info = model.transcribe(
             audio,
             language=lang_arg,
-            beam_size=1,
-            best_of=1,
+            beam_size=beam_size,
+            best_of=beam_size,
             condition_on_previous_text=False,
             vad_filter=False,
             without_timestamps=True,
@@ -444,7 +479,13 @@ class Dictation:
                 break
             try:
                 _, state, audio, lang = job
-                raw = self.transcriber.transcribe(denoise(audio), lang, live=False)
+                # Never compete with live chunks for CPU while someone is still
+                # talking; refine is a background quality pass, not a blocker.
+                while not self._closed and (self.speaking or not self._jobs.empty()):
+                    time.sleep(0.12)
+                if self._closed:
+                    continue
+                raw = self.transcriber.transcribe(denoise(audio), lang, live=False, beam=2)
                 text = suppress_prompt_echo(fix_text(raw, lang), lang)
                 final = state["prev_text"]
                 if self._closed:
@@ -594,11 +635,13 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
     mic: MicStream | None = None
     language = "hi"
     call = None              # CallSession when running in call mode
+    active_record_path = None
 
     def stop_dictation(report_stopped: bool) -> None:
-        nonlocal dictation, mic, call
+        nonlocal dictation, mic, call, active_record_path
+        had_call = call is not None
         if call is not None:
-            call.stop()
+            call.stop()   # emits recording_done as soon as the note WAV closes
             call = None
         if mic is not None:
             mic.stop()
@@ -606,6 +649,12 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
         if dictation is not None:
             dictation.close()
             dictation = None
+            if active_record_path and not had_call:
+                try:
+                    emit({"type": "recording_done", "path": active_record_path})
+                except Exception:
+                    pass
+        active_record_path = None
         if report_stopped:
             emit({"type": "stopped"})
 
@@ -659,6 +708,17 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
         return 2
     emit({"type": "ready", "model": model, "device": "cpu"})
 
+    # Warm the heavy imports (torch + Silero ONNX) in the background so the
+    # first Rec press does not pay them; failure here is non-fatal.
+    def _prewarm_vad() -> None:
+        try:
+            from utils.preprocessing import SileroVAD
+            SileroVAD()
+        except Exception as err:
+            log("vad prewarm failed:", err)
+
+    threading.Thread(target=_prewarm_vad, name="stt-prewarm-vad", daemon=True).start()
+
     while True:
         line = cmd_q.get()
         if line is None:
@@ -681,6 +741,10 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
             record_dir = msg.get("record_dir")
             if not isinstance(record_dir, str) or not record_dir.strip():
                 record_dir = None
+            record_path = msg.get("record_path")
+            if not isinstance(record_path, str) or not record_path.strip():
+                record_path = None
+            active_record_path = record_path
             warm.reset_auto()   # fresh language auto-detection per session
             if msg.get("mode") == "call":
                 # Dual-channel: mic = PU (primary user), loopback of the
@@ -693,7 +757,8 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
                         channels = ["mic", "sys"]
                     channels = [c for c in channels if c in ("mic", "sys")] or ["mic", "sys"]
                     call = CallSession(emit, language=language, model=model, channels=channels,
-                                       transcriber=warm, record_dir=record_dir)
+                                       transcriber=warm, record_dir=record_dir,
+                                       note_audio_path=record_path)
                     call.start()
                 except Exception as err:
                     call = None
@@ -702,7 +767,13 @@ def stdio_service(model: str = DEFAULT_MODEL) -> int:
                     continue
             else:
                 recorder = None
-                if record_dir:
+                if record_path:
+                    try:
+                        recorder = WavRecorder(record_path)
+                        emit({"type": "status", "message": f"recording -> {record_path}"})
+                    except Exception as err:
+                        log("recording open failed:", err)
+                elif record_dir:
                     try:
                         recorder = WavRecorder(Path(record_dir) / "mic.wav")
                         emit({"type": "status", "message": f"recording mic -> {record_dir}"})

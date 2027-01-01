@@ -15,17 +15,22 @@ const SEND = {
     'app:toggle-ai', 'app:toggle-help', 'app:hide-bar', 'app:quit',
     'app:collapse-bar', 'app:open-dict', 'app:raise-active-note', 'notes:menu',
     'timer:done', 'timer:pick',
+    'bar:drag-start', 'bar:drag-move', 'bar:drag-end',
+    'stt:pick', 'stt:stop',
   ],
   ai: [
     'ai:close', 'ai:prompts:delete', 'ai:prompts:save', 'ai:settings:set',
     'ai:keys:add', 'ai:keys:remove', 'stt:settings:set', 'stt:speakers:set',
   ],
   help: ['app:close-help'],
-  history: ['history:close', 'history:clear', 'history:restore', 'history:forget', 'history:pin', 'history:move'],
+  history: [
+    'history:close', 'history:clear', 'history:restore', 'history:forget',
+    'history:pin', 'history:move', 'history:recycle:set',
+  ],
 };
 
 const INVOKE = {
-  note: ['note:init', 'ai:prompts:list', 'ai:run', 'note:save-as', 'stt:status', 'image:choose', 'image:save'],
+  note: ['note:init', 'ai:prompts:list', 'ai:run', 'note:save-as', 'stt:status', 'stt:settings:get', 'image:choose', 'image:save', 'note:audio:info'],
   bar: ['stt:settings:get'],
   ai: [
     'ai:prompts:folders', 'ai:prompts:list', 'ai:settings:get', 'ai:soul:get',
@@ -33,10 +38,11 @@ const INVOKE = {
     'ai:profiles:list', 'ai:profiles:save', 'ai:profiles:delete',
     'ai:profiles:use', 'ai:profiles:remove-key', 'ai:profiles:fetch', 'ai:profiles:test',
     'stt:settings:get', 'stt:speakers:get',
-    'stt:install:status', 'stt:install',
+    'stt:install:status', 'stt:install', 'stt:models',
+    'history:recycle:get',
   ],
   help: [],
-  history: ['history:list'],
+  history: ['history:list', 'history:recycle:get'],
 };
 
 const LISTEN = {
@@ -45,6 +51,7 @@ const LISTEN = {
     'stt:state', 'stt:starting', 'stt:vad', 'stt:progress', 'stt:partial',
     'stt:chunk', 'stt:refine',
     'stt:final', 'stt:error', 'stt:stopped', 'stt:speakers-changed',
+    'stt:recording-saved', 'stt:settings-changed',
   ],
   bar: ['collapsed', 'state', 'timer:set', 'timer:custom', 'stt:settings-changed'],
   ai: [
@@ -53,7 +60,7 @@ const LISTEN = {
     'stt:install-progress', 'stt:install-done', 'stt:recording-saved',
   ],
   help: [],
-  history: ['history:changed'],
+  history: ['history:changed', 'history:recycle-changed'],
 };
 
 const sendOk = new Set(SEND[role] || []);

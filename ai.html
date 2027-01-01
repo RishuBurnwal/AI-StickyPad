@@ -586,8 +586,8 @@
   <!-- ============ DICTATION ============ -->
   <div id="page-dictation" class="page">
     <p class="hint">
-      How dictation behaves when you tap <b>🎤</b> on a note (the note button is just
-      on/off — everything is configured here). Defaults: <b>Both sides</b> + <b>Auto-detect</b>.
+      How the single <b>Rec / Transcribe</b> button on a note behaves (everything is
+      configured here). Defaults: <b>Both sides</b> + <b>Auto-detect</b> + <b>audio record on</b>.
     </p>
 
     <div class="card">
@@ -619,6 +619,19 @@
     </div>
 
     <div class="card">
+      <h3>Speech model (faster-whisper)</h3>
+      <div class="field">
+        <label for="dict-model">Model — bigger = better transcription, slower on CPU</label>
+        <select id="dict-model"></select>
+      </div>
+      <p class="hint" id="dict-model-hint" style="margin:2px 0 0">
+        Pick any faster-whisper model: tiny/base/small/medium/large/turbo and distilled variants.
+        The selected model drives live chunks, final text and background refine. Missing models
+        download when you press Install below.
+      </p>
+    </div>
+
+    <div class="card">
       <h3>Faster-whisper install (one click)</h3>
       <p class="hint" id="stt-install-status" style="margin:0 0 6px">Checking…</p>
       <div class="row">
@@ -628,14 +641,19 @@
     </div>
 
     <div class="card">
-      <h3>Session recording (meeting)</h3>
+      <h3>Recording &amp; transcription</h3>
       <div class="field">
-        <label><input id="dict-record" type="checkbox" checked /> Save mic + speaker audio separately</label>
+        <label>One note button — what should it do?</label>
+        <div class="row" style="gap:6px; flex-wrap:wrap" id="dict-record-row">
+          <button class="opt" data-record="false">📝 Sirf transcription</button>
+          <button class="opt" data-record="true">🎙 Transcription + audio record</button>
+        </div>
       </div>
       <p class="hint" style="margin:2px 0 0">
-        Saved in <b>Notes/Recordings/&lt;name + time&gt;/</b>: <b>mic.wav</b> (PU), <b>speaker.wav</b> (SU)
-        and <b>transcript.md</b>. Mic and speaker come from separate capture channels, so the two
-        voices never mix.
+        <b>Sirf transcription</b>: live text note me aata hai, koi audio file save nahi hoti (player off).
+        <b>Transcription + audio record</b>: live text ke saath
+        <b>Notes/live/&lt;note id&gt;/&lt;Note title&gt;.wav</b> (mic + speaker mixed when Both sides is on)
+        aur <b>&lt;Note title&gt;.transcript.md</b> bhi save hote hain — note ke top par ▶ Play se suno.
       </p>
       <div id="dict-last-recording" class="hint"></div>
     </div>
@@ -815,7 +833,8 @@
   window.api.on('ai:show-page', (name) => { if (name) showPage(name); });
 
   // ---- dictation (listener mode + language) --------------------------------
-  let dictSettings = { listener: 'both', language: 'auto' };
+  let dictSettings = { listener: 'both', language: 'auto', model: 'small', recordSession: true };
+  let sttModels = [];
 
   function renderDictation() {
     document.querySelectorAll('#dict-listener-row .opt').forEach((b) => {
@@ -824,11 +843,40 @@
     document.querySelectorAll('#dict-lang-row .opt').forEach((b) => {
       b.classList.toggle('sel', b.dataset.lang === dictSettings.language);
     });
-    $('dict-record').checked = dictSettings.recordSession !== false;
+    const sel = $('dict-model');
+    if (sel && dictSettings.model) {
+      if (![...sel.options].some((o) => o.value === dictSettings.model)) {
+        const o = document.createElement('option');
+        o.value = dictSettings.model;
+        o.textContent = dictSettings.model;
+        sel.appendChild(o);
+      }
+      sel.value = dictSettings.model;
+    }
+    const recOn = dictSettings.recordSession !== false;
+    document.querySelectorAll('#dict-record-row .opt').forEach((b) => {
+      b.classList.toggle('sel', (b.dataset.record === 'true') === recOn);
+    });
     const lm = { mic: 'Only mic (PU)', sys: 'Only speaker (SU)', both: 'Both sides' };
     const lg = { auto: 'Auto-detect', hi: 'Hindi/Hinglish', en: 'English' };
     $('dict-status').textContent =
-      `Current: ${lm[dictSettings.listener]} · ${lg[dictSettings.language]} — notes ka 🎤 bas on/off hai.`;
+      `Current: ${lm[dictSettings.listener]} · ${lg[dictSettings.language]} · model ${dictSettings.model} · ${recOn ? 'transcription + audio record' : 'sirf transcription'}`;
+  }
+
+  async function loadDictModels() {
+    try {
+      sttModels = (await window.api.invoke('stt:models')) || [];
+    } catch (e) { sttModels = []; }
+    const sel = $('dict-model');
+    if (!sel) return;
+    sel.innerHTML = '';
+    for (const m of sttModels) {
+      const o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = m.label;
+      sel.appendChild(o);
+    }
+    renderDictation();
   }
 
   let sttInstallBusy = false;
@@ -856,12 +904,20 @@
   }
 
   async function loadDictation() {
+    await loadDictModels();
     try {
       const s = await window.api.invoke('stt:settings:get');
       if (s) { dictSettings = s; renderDictation(); }
     } catch (e) { /* keep defaults shown */ }
     loadSttInstall();
   }
+
+  $('dict-model').onchange = () => {
+    dictSettings.model = $('dict-model').value;
+    window.api.send('stt:settings:set', { model: dictSettings.model });
+    renderDictation();
+    loadSttInstall();
+  };
 
   $('stt-install-btn').onclick = async () => {
     if (sttInstallBusy) return;
@@ -913,12 +969,19 @@
     }
   });
   window.api.on('stt:recording-saved', (p) => {
-    if (p && p.dir) $('dict-last-recording').textContent = `Last recording: ${p.dir} (${p.lines || 0} lines)`;
+    if (p && p.dir) {
+      $('dict-last-recording').textContent =
+        `Last recording: ${p.file || p.dir} (${p.lines || 0} lines)`;
+    }
   });
-  $('dict-record').onchange = () => {
-    dictSettings.recordSession = $('dict-record').checked;
-    window.api.send('stt:settings:set', { recordSession: $('dict-record').checked });
-  };
+  document.querySelectorAll('#dict-record-row .opt').forEach((b) => {
+    b.onclick = () => {
+      const recOn = b.dataset.record === 'true';
+      dictSettings.recordSession = recOn;
+      renderDictation();
+      window.api.send('stt:settings:set', { recordSession: recOn });
+    };
+  });
 
   document.querySelectorAll('#dict-listener-row .opt').forEach((b) => {
     b.onclick = () => {

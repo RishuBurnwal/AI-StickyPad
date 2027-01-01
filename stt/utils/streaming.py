@@ -1,9 +1,10 @@
 """Chunk streaming helpers for live transcription (Ultron-style chunks).
 
-An utterance is cut into overlapping windows (default: 1.4 s window, 0.9 s
-step) so the fast live model can transcribe each window while the user is
-still speaking. Consecutive windows overlap, so `merge_overlap` drops the
-words that belong to the previous window and only the new tail is emitted.
+An utterance is cut into overlapping windows (default: 1.2 s window, 0.75 s
+step, first cut at 0.55 s) so the live model can transcribe each window while
+the user is still speaking. Consecutive windows overlap, so `merge_overlap`
+drops the words that belong to the previous window and only the new tail is
+emitted.
 """
 from __future__ import annotations
 
@@ -14,9 +15,9 @@ import numpy as np
 SAMPLE_RATE = 16000
 
 # Tunables (env override for slow/fast machines)
-LIVE_WINDOW_S = float(os.environ.get("STT_LIVE_WINDOW_S", "1.4"))
-LIVE_STEP_S = float(os.environ.get("STT_LIVE_STEP_S", "0.9"))
-FIRST_CUT_S = float(os.environ.get("STT_FIRST_CUT_S", "0.7"))
+LIVE_WINDOW_S = float(os.environ.get("STT_LIVE_WINDOW_S", "1.2"))
+LIVE_STEP_S = float(os.environ.get("STT_LIVE_STEP_S", "0.75"))
+FIRST_CUT_S = float(os.environ.get("STT_FIRST_CUT_S", "0.55"))
 MIN_TAIL_S = 0.25
 MAX_REFINE_S = float(os.environ.get("STT_REFINE_MAX_S", "15"))
 

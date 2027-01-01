@@ -159,8 +159,10 @@
     justify-content: center;
     border: 0;
     background: transparent;
-    cursor: pointer;
+    cursor: grab;
+    touch-action: none;
   }
+  #pill:active { cursor: grabbing; }
   #pill .note {
     position: relative;
     width: 23px; height: 23px;
@@ -281,7 +283,38 @@
   $('quit').onclick = () => window.api.send('app:quit');
 
   $('collapse').onclick = () => window.api.send('app:collapse-bar', true);
-  $('pill').onclick = () => window.api.send('app:collapse-bar', false);
+  // Collapsed pill: drag moves the small window; a plain click expands it.
+  (() => {
+    const pill = $('pill');
+    let drag = null;
+    pill.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      drag = { x: e.screenX, y: e.screenY, moved: false };
+      try { pill.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      window.api.send('bar:drag-start', { x: e.screenX, y: e.screenY });
+      e.preventDefault();
+    };
+    pill.onpointermove = (e) => {
+      if (!drag) return;
+      if (Math.abs(e.screenX - drag.x) + Math.abs(e.screenY - drag.y) > 3) drag.moved = true;
+      if (drag.moved) window.api.send('bar:drag-move', { x: e.screenX, y: e.screenY });
+    };
+    const finish = () => {
+      if (!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      window.api.send('bar:drag-end');
+      if (!moved) window.api.send('app:collapse-bar', false);
+    };
+    pill.onpointerup = finish;
+    pill.onpointercancel = finish;
+    pill.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        window.api.send('app:collapse-bar', false);
+      }
+    };
+  })();
   window.api.on('collapsed', (on) => document.body.classList.toggle('collapsed', !!on));
 
   // ---- dictation settings ----------------------------------------------------

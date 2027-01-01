@@ -41,6 +41,8 @@ const noteWins = new Map();
 const noteData = new Map();
 /** Deleted notes, newest first - the "history" the user can restore from. */
 let archive = [];
+/** Recycle-bin retention in days (0 = never auto-delete). */
+let recycleDays = 30;
 /** True once the user explicitly removed the default note's history entry. */
 let homeRemoved = false;
 let aiPrompts = [];
@@ -80,7 +82,51 @@ let speakerRegistry = { PU: { ...SPEAKER_DEFAULTS.PU }, SU: { ...SPEAKER_DEFAULT
 
 // Dictation/call settings, chosen on the MAIN BAR (🎙): listener mode and
 // language. Defaults per spec: auto-detect language, both-side listening.
-const STT_SETTINGS_DEFAULTS = { listener: 'both', language: 'auto', recordSession: true };
+const STT_MODEL_REPOS = {
+  'tiny.en': 'Systran/faster-whisper-tiny.en',
+  'tiny': 'Systran/faster-whisper-tiny',
+  'base.en': 'Systran/faster-whisper-base.en',
+  'base': 'Systran/faster-whisper-base',
+  'small.en': 'Systran/faster-whisper-small.en',
+  'small': 'Systran/faster-whisper-small',
+  'medium.en': 'Systran/faster-whisper-medium.en',
+  'medium': 'Systran/faster-whisper-medium',
+  'large-v1': 'Systran/faster-whisper-large-v1',
+  'large-v2': 'Systran/faster-whisper-large-v2',
+  'large-v3': 'Systran/faster-whisper-large-v3',
+  'large': 'Systran/faster-whisper-large-v3',
+  'distil-large-v2': 'Systran/faster-distil-whisper-large-v2',
+  'distil-medium.en': 'Systran/faster-distil-whisper-medium.en',
+  'distil-small.en': 'Systran/faster-distil-whisper-small.en',
+  'distil-large-v3': 'Systran/faster-distil-whisper-large-v3',
+  'distil-large-v3.5': 'distil-whisper/distil-large-v3.5-ct2',
+  'large-v3-turbo': 'mobiuslabsgmbh/faster-whisper-large-v3-turbo',
+  'turbo': 'mobiuslabsgmbh/faster-whisper-large-v3-turbo',
+};
+const STT_MODELS = [
+  { id: 'tiny', label: 'tiny (mini) — 39 MB · fastest, lowest accuracy' },
+  { id: 'tiny.en', label: 'tiny.en — 39 MB · fastest, English only' },
+  { id: 'base', label: 'base — 74 MB · fast, basic multilingual' },
+  { id: 'base.en', label: 'base.en — 74 MB · fast, English only' },
+  { id: 'small', label: 'small — 244 MB · recommended multilingual balance' },
+  { id: 'small.en', label: 'small.en — 244 MB · better English only' },
+  { id: 'medium', label: 'medium — 769 MB · better Hindi + English' },
+  { id: 'medium.en', label: 'medium.en — 769 MB · better English only' },
+  { id: 'large-v1', label: 'large-v1 — ~1.5 GB · older large' },
+  { id: 'large-v2', label: 'large-v2 — ~1.5 GB · high accuracy' },
+  { id: 'large-v3', label: 'large-v3 — ~1.5 GB · highest multilingual' },
+  { id: 'large', label: 'large — alias of large-v3' },
+  { id: 'large-v3-turbo', label: 'large-v3-turbo — ~800 MB · fast + high quality' },
+  { id: 'turbo', label: 'turbo — alias of large-v3-turbo' },
+  { id: 'distil-large-v3', label: 'distil-large-v3 — ~756 MB · fast English-focused' },
+  { id: 'distil-large-v3.5', label: 'distil-large-v3.5 — ~756 MB · newest distil' },
+  { id: 'distil-large-v2', label: 'distil-large-v2 — ~756 MB · older distil' },
+  { id: 'distil-medium.en', label: 'distil-medium.en — ~394 MB · English only' },
+  { id: 'distil-small.en', label: 'distil-small.en — ~166 MB · English only' },
+];
+const STT_MODEL_IDS = STT_MODELS.map((m) => m.id);
+
+const STT_SETTINGS_DEFAULTS = { listener: 'both', language: 'auto', recordSession: true, model: 'small' };
 let sttSettings = { ...STT_SETTINGS_DEFAULTS };
 
 function sanitizeSttSettings(raw) {
@@ -89,6 +135,7 @@ function sanitizeSttSettings(raw) {
     if (['mic', 'sys', 'both'].includes(raw.listener)) out.listener = raw.listener;
     if (['auto', 'hi', 'en'].includes(raw.language)) out.language = raw.language;
     if (typeof raw.recordSession === 'boolean') out.recordSession = raw.recordSession;
+    if (STT_MODEL_IDS.includes(raw.model)) out.model = raw.model;
     // cached interpreter for the engine (probe fast-path), tightly validated
     if (Array.isArray(raw.pythonCmd)) {
       const cmd = raw.pythonCmd
@@ -1548,6 +1595,7 @@ function saveNow() {
     bar: barBounds,
     notes: [...noteData.values()],
     archive,
+    recycleDays,
     homeRemoved,
     aiPrompts,
     aiSettings,
@@ -1686,14 +1734,61 @@ function archiveNote(data) {
       if (!isHistPinned(archive[i]) && !isHomeEntry(archive[i])) { victim = i; break; }
     }
     if (victim < 0) break;
-    archive.splice(victim, 1);
+    const [evicted] = archive.splice(victim, 1);
+    removeHistoryFile(evicted);
   }
   normalizeHistory();
   // Also drop a readable copy in Notes/history, so the history survives outside
   // the app. archive[] stays the source of truth for Restore.
-  writeHistoryFile(entry);
+  entry.historyFile = writeHistoryFile(entry);
   saveSoon();
   pushHistory();
+}
+
+/** Remove the readable Notes/history copy belonging to one archive entry. */
+function removeHistoryFile(entry) {
+  const f = entry && entry.historyFile;
+  if (!f) return;
+  try {
+    const base = path.resolve(historyDir()) + path.sep;
+    const target = path.resolve(String(f));
+    if (target.startsWith(base) && fs.existsSync(target)) fs.unlinkSync(target);
+  } catch (err) {
+    console.warn('[sticky] could not remove history copy:', err.message);
+  }
+}
+
+/** Days-aware recycle-bin cleanup: unpinned deleted notes older than the setting. */
+function pruneRecycleBin() {
+  const days = Number(recycleDays);
+  if (!Number.isFinite(days) || days <= 0) return false;
+  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  const removed = [];
+  archive = archive.filter((e) => {
+    if (isHomeEntry(e) || isHistPinned(e)) return true;
+    const at = Number(e.deletedAt) || 0;
+    if (at && at < cutoff) { removed.push(e); return false; }
+    return true;
+  });
+  if (!removed.length) return false;
+  removed.forEach(removeHistoryFile);
+  normalizeHistory();
+  saveSoon();
+  pushHistory();
+  return true;
+}
+
+function setRecycleDays(raw) {
+  const n = Number(raw);
+  const next = Number.isFinite(n) ? Math.min(3650, Math.max(0, Math.trunc(n))) : 30;
+  recycleDays = next;
+  pruneRecycleBin();
+  saveSoon();
+  if (historyWin && !historyWin.isDestroyed()) {
+    historyWin.webContents.send('history:recycle-changed', { days: recycleDays });
+  }
+  pushHistory();
+  return recycleDays;
 }
 
 function pushHistory() {
@@ -2963,6 +3058,9 @@ const stt = {
   mode: null,          // 'dictation' | 'call'
   listener: null,      // 'mic' | 'sys' | 'both'
   starting: false,     // tap seen, engine still probing/loading
+  loadedModel: null,   // model the running engine actually has loaded
+  warming: null,       // background preload promise (startup / model change)
+  warmAgain: false,
   engineFile: null,    // staged engine.py path (set before probing)
   engineDir: null,
   readyWaiters: [],
@@ -3025,9 +3123,15 @@ function ensureSttFiles() {
 }
 
 function sttModelChoice() {
-  // "small" matches stt/setup.py's default, so the one-click installer and
-  // the running engine always agree on which model is on disk.
-  return ['tiny', 'base', 'small'].includes(process.env.STT_MODEL) ? process.env.STT_MODEL : 'small';
+  // Explicit env override wins (dev/automation); otherwise the model picked in
+  // Dictation settings; otherwise "small" (same default as stt/setup.py).
+  if (STT_MODEL_IDS.includes(process.env.STT_MODEL)) return process.env.STT_MODEL;
+  return STT_MODEL_IDS.includes(sttSettings.model) ? sttSettings.model : 'small';
+}
+
+function sttModelDirPrefix(model) {
+  const repo = STT_MODEL_REPOS[model] || `Systran/faster-whisper-${model}`;
+  return `models--${repo.replace('/', '--')}`;
 }
 
 function sttPythonCandidates() {
@@ -3080,11 +3184,14 @@ function sttFindPython() {
     // Probing every candidate costs 20-60 s on a busy machine — every start.
     const cached = sttSettings.pythonCmd;
     if (cached && Array.isArray(cached) && cached.length) {
-      if (await sttProbePython(cached, stt.engineFile)) {
-        stt.pythonCmd = cached;
-        stt.pythonProbed = true;
-        return stt.pythonCmd;
-      }
+      // Trust the last working interpreter: --check-runtime imports
+      // faster_whisper (~5 s) on EVERY launch, which delayed the startup
+      // warm-up by that much. spawnSttEngine runs the same imports and, if
+      // the cached interpreter really broke, sttSpawnEngineChecked clears
+      // this cache and re-probes once.
+      stt.pythonCmd = cached;
+      stt.pythonProbed = true;
+      return stt.pythonCmd;
     }
     const candidates = sttPythonCandidates();
     const results = await Promise.all(candidates.map((cmd) => sttProbePython(cmd, stt.engineFile)));
@@ -3151,8 +3258,9 @@ async function sttInstallStatus() {
   if (!dir) return out;
   const modelsDir = path.join(dir, 'models');
   try {
+    const prefix = sttModelDirPrefix(model);
     out.modelPresent = fs.existsSync(modelsDir)
-      && fs.readdirSync(modelsDir).some((n) => n.startsWith(`models--Systran--faster-whisper-${model}`));
+      && fs.readdirSync(modelsDir).some((n) => n.startsWith(prefix));
   } catch (err) { /* unreadable models dir = not installed */ }
   out.sileroPresent = fs.existsSync(path.join(modelsDir, 'silero_vad.onnx'));
   out.pythonFound = !!(await sttFindPython());
@@ -3228,26 +3336,33 @@ function sttInstall() {
 }
 
 // ---------------------------------------------------------------------------
-// Session recording: separate mic (PU) and speaker (SU) WAV files + transcript
+// Session recording: note-named WAV + transcript in the note's live folder
 // ---------------------------------------------------------------------------
 
-function sttRecordingDir(noteId) {
-  const data = noteData.get(noteId);
-  const title = data && data.title ? data.title : 'meeting';
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} `
-    + `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-  return path.join(notesRoot(), 'Recordings', `${safeFileName(title)} ${stamp}`);
+/** Where a note's audio lives: same Notes/live/<id>/ folder as note.md, named
+ * after the note (safeFileName(title).wav). */
+function sttRecordingTarget(noteId) {
+  const data = noteData.get(noteId) || { id: noteId };
+  const dir = noteLiveDir(data);
+  const base = safeFileName(titleFor(data));
+  const audioFile = titledSavePath(dir, base, 'wav');
+  return { dir, base, audioFile, title: titleFor(data) };
 }
 
 function sttPrepareRecording(noteId) {
   if (sttSettings.recordSession === false) return null;
   try {
-    const dir = sttRecordingDir(noteId);
-    fs.mkdirSync(dir, { recursive: true });
-    stt.sessionRecord = { dir, noteId, lines: [], startedAt: Date.now() };
-    return dir;
+    const target = sttRecordingTarget(noteId);
+    fs.mkdirSync(target.dir, { recursive: true });
+    stt.sessionRecord = {
+      dir: target.dir,
+      base: target.base,
+      audioFile: target.audioFile,
+      noteId,
+      lines: [],
+      startedAt: Date.now(),
+    };
+    return target;
   } catch (err) {
     console.warn('[stt] cannot prepare recording folder:', err.message);
     return null;
@@ -3273,20 +3388,47 @@ function sttRecordLine(ev, refine = false) {
   rec.byKey.set(key, { stamp, who, text });
 }
 
+/** Announce the closed note WAV as soon as the engine says the file is done. */
+function sttAnnounceRecording() {
+  const rec = stt.sessionRecord;
+  if (!rec || rec.announced) return;
+  rec.announced = true;
+  try {
+    const data = noteData.get(rec.noteId);
+    if (data) {
+      data.audioFile = rec.audioFile;
+      saveSoon();
+    }
+    const payload = {
+      noteId: rec.noteId, dir: rec.dir, file: rec.audioFile,
+      name: path.basename(rec.audioFile || ''),
+      transcript: path.join(rec.dir, `${rec.base || 'note'}.transcript.md`),
+      lines: rec.byKey ? rec.byKey.size : 0,
+    };
+    broadcastSttInstall('stt:recording-saved', payload);
+    sttTellNote(rec.noteId, 'stt:recording-saved', payload);
+  } catch (err) {
+    console.warn('[stt] could not announce recording:', err.message);
+  }
+}
+
 function sttFinalizeRecording() {
   const rec = stt.sessionRecord;
   if (!rec) return;
-  stt.sessionRecord = null;
   try {
-    const header = `# Meeting transcript\n\nRecorded: ${new Date(rec.startedAt).toLocaleString()}\n\n`;
+    const header = `# Note transcript — ${rec.base || 'note'}\n\nRecorded: ${new Date(rec.startedAt).toLocaleString()}\n\n`;
     const entries = rec.byKey ? [...rec.byKey.values()] : [];
     const body = entries.length
       ? entries.map((e) => `- **${e.stamp}** · **${e.who}:** ${e.text}`).join('\n')
       : '- (no speech captured)';
-    fs.writeFileSync(path.join(rec.dir, 'transcript.md'), `${header}${body}\n`, 'utf8');
-    broadcastSttInstall('stt:recording-saved', { dir: rec.dir, lines: rec.lines.length });
+    const transcriptFile = path.join(rec.dir, `${rec.base || 'note'}.transcript.md`);
+    fs.writeFileSync(transcriptFile, `${header}${body}\n`, 'utf8');
+    sttAnnounceRecording();
+    rec.lines = entries.length;
   } catch (err) {
     console.warn('[stt] could not save transcript:', err.message);
+  } finally {
+    stt.sessionRecord = null;
   }
 }
 
@@ -3328,14 +3470,15 @@ function handleSttEvent(ev) {
   switch (ev.type) {
     case 'ready':
       stt.ready = true;
+      stt.loadedModel = ev.model || sttModelChoice();
       sttResolveReady();
       break;
     case 'vad':
-      sttTellNote(stt.activeNoteId, 'stt:vad', { speech: !!ev.speech, ch: ev.ch });
+      sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:vad', { speech: !!ev.speech, ch: ev.ch });
       break;
     case 'partial': {
       const spk = ev.ch ? speakerForChannel(ev.ch, ev.text) : null;
-      sttTellNote(stt.activeNoteId, 'stt:partial', {
+      sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:partial', {
         text: String(ev.text || ''), ms: ev.ms, utt: ev.utt, ch: ev.ch || 'mic', speaker: spk,
       });
       break;
@@ -3344,7 +3487,7 @@ function handleSttEvent(ev) {
       // Live chunk delta: written into the note while the sentence is still
       // being spoken (chunked streaming, not end-of-utterance only).
       const spk = ev.ch ? speakerForChannel(ev.ch, ev.text) : null;
-      sttTellNote(stt.activeNoteId, 'stt:chunk', {
+      sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:chunk', {
         text: String(ev.text || ''), utt: ev.utt, ch: ev.ch || 'mic', speaker: spk,
       });
       break;
@@ -3353,7 +3496,7 @@ function handleSttEvent(ev) {
       // Background quality pass: correct the same utterance in note + transcript.
       sttRecordLine(ev, true);
       const spk = ev.ch ? speakerForChannel(ev.ch, ev.text) : null;
-      sttTellNote(stt.activeNoteId, 'stt:refine', {
+      sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:refine', {
         text: String(ev.text || ''), utt: ev.utt, ch: ev.ch || 'mic', speaker: spk,
       });
       break;
@@ -3362,12 +3505,12 @@ function handleSttEvent(ev) {
       sttRecordLine(ev);
       if (ev.ch) {
         const spk = speakerForChannel(ev.ch, ev.text);
-        sttTellNote(stt.activeNoteId, 'stt:final', {
+        sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:final', {
           text: String(ev.text || ''), ms: ev.ms, audioMs: ev.audio_ms, speaker: spk,
           utt: ev.utt, ch: ev.ch,
         });
       } else {
-        sttTellNote(stt.activeNoteId, 'stt:final', {
+        sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:final', {
           text: String(ev.text || ''), ms: ev.ms, audioMs: ev.audio_ms, utt: ev.utt,
         });
       }
@@ -3383,15 +3526,18 @@ function handleSttEvent(ev) {
     case 'status':
       // Engine progress ("loading model…", "listening (hi)"). Named
       // stt:progress so it cannot be confused with the stt:status invoke.
-      sttTellNote(stt.activeNoteId, 'stt:progress', { message: String(ev.message || '') });
+      sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:progress', { message: String(ev.message || '') });
+      break;
+    case 'recording_done':
+      sttAnnounceRecording();
       break;
     case 'stopped':
       sttFinalizeRecording();
-      stt.activeNoteId = null;
+      sttFinishDrain();
       sttBroadcastState();
       break;
     case 'error':
-      sttTellNote(stt.activeNoteId, 'stt:error', {
+      sttTellNote(stt.drainingNoteId || stt.activeNoteId, 'stt:error', {
         kind: ev.kind || 'unknown',
         message: String(ev.message || 'Dictation error.'),
       });
@@ -3431,6 +3577,7 @@ function spawnSttEngine() {
   let buf = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
+    if (stt.proc !== child) return;   // stale child (model switch / restart)
     buf += chunk;
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
@@ -3462,14 +3609,22 @@ function spawnSttEngine() {
     stt.readyWaiters.push(() => clearTimeout(timer));
     child.on('error', (err) => {
       clearTimeout(timer);
+      if (stt.proc === child) {
+        stt.proc = null;
+        stt.ready = false;
+        stt.loadedModel = null;
+        stt.spawning = null;
+      }
       reject(err);
     });
   });
   stt.spawning.catch(() => { /* callers get the error; nothing to do here */ });
 
   child.on('exit', (code) => {
+    if (stt.proc !== child) return;   // old engine killed for a model switch
     stt.proc = null;
     stt.ready = false;
+    stt.loadedModel = null;
     stt.spawning = null;
     if (stt.readyReject) {
       const tail = stt.stderrTail.join('').slice(-300);
@@ -3478,11 +3633,92 @@ function spawnSttEngine() {
     }
     stt.installProc = null;
     sttFinalizeRecording();
+    sttFinishDrain();
     stt.activeNoteId = null;
     sttBroadcastState();
   });
 
   return stt.spawning;
+}
+
+/** Kill the running engine and wait until its process is really gone. */
+function sttKillEngine() {
+  const old = stt.proc;
+  if (!old || old.exitCode !== null) {
+    stt.proc = null;
+    stt.ready = false;
+    stt.loadedModel = null;
+    stt.spawning = null;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    old.once('exit', finish);
+    try { old.kill(); } catch (err) { finish(); }
+    setTimeout(finish, 3000);
+  });
+}
+
+/**
+ * Preload the speech engine + model in the background at app start (and after
+ * a model change), so the first Rec press is instant instead of paying Python
+ * probe + faster-whisper import + model load + Silero import on click.
+ * Only warms an already-installed setup; never downloads/installs silently.
+ */
+async function sttWarmEngine() {
+  if (stt.warming) {
+    stt.warmAgain = true;
+    return stt.warming;
+  }
+  stt.warming = (async () => {
+    try {
+      do {
+        stt.warmAgain = false;
+        if (stt.activeNoteId || stt.starting) break;
+        const python = await sttFindPython();
+        if (!python) break;
+        const status = await sttInstallStatus();
+        if (!status || !status.installed) break;   // one-click Install is explicit
+        if (stt.activeNoteId || stt.starting) break;
+        const want = sttModelChoice();
+        if (stt.proc && stt.proc.exitCode === null && stt.loadedModel === want) break;
+        if (stt.proc && stt.proc.exitCode === null) await sttKillEngine();
+        if (!(stt.proc && stt.proc.exitCode === null)) {
+          try {
+            await sttSpawnEngineChecked();
+          } catch (err) {
+            console.warn('[stt] background warm failed:', err && err.message ? err.message : err);
+          }
+        }
+      } while (stt.warmAgain);
+    } finally {
+      stt.warming = null;
+      if (stt.warmAgain) sttWarmEngine();
+    }
+  })();
+  return stt.warming;
+}
+
+/** Spawn the engine; if a cached interpreter fails, re-probe once. */
+async function sttSpawnEngineChecked() {
+  try {
+    return await spawnSttEngine();
+  } catch (err) {
+    if (!sttSettings.pythonCmd) throw err;
+    sttSettings.pythonCmd = null;
+    stt.pythonCmd = null;
+    stt.pythonProbed = false;
+    stt.pythonProbe = null;
+    saveSoon();
+    await sttFindPython();
+    if (!stt.pythonCmd) throw err;
+    return await spawnSttEngine();
+  }
 }
 
 function sttToggle(noteId) {
@@ -3545,8 +3781,12 @@ async function sttStart(noteId, language, listener = 'both', keepActive = false)
     return;
   }
 
+  if (stt.warming) {
+    try { await stt.warming; } catch (err) { /* warm failure handled below */ }
+    if (stale()) return;
+  }
   try {
-    await spawnSttEngine();
+    await sttSpawnEngineChecked();
   } catch (err) {
     if (stale()) return;
     fail('engine', `Speech engine failed: ${err.message}`);
@@ -3554,11 +3794,37 @@ async function sttStart(noteId, language, listener = 'both', keepActive = false)
   }
   if (stale()) return;
 
+  // Model changed in Settings since the engine was preloaded: the engine loads
+  // its model at spawn, so restart it once before sending start.
+  if (stt.loadedModel && stt.loadedModel !== sttModelChoice()) {
+    await sttKillEngine();
+    if (stale()) return;
+    try {
+      await spawnSttEngine();
+    } catch (err) {
+      if (stale()) return;
+      fail('engine', `Speech engine failed: ${err.message}`);
+      return;
+    }
+    if (stale()) return;
+  }
+
+  // Engine processes commands in order: a previous stop() drains its queued
+  // finals before it reads this start. Wait for that "stopped" handshake so
+  // the new recording does not overwrite the old transcript mid-drain.
+  if (stt.drainingNoteId) {
+    await new Promise((resolve) => {
+      if (!stt.drainWaiters) stt.drainWaiters = [];
+      stt.drainWaiters.push(resolve);
+    });
+    if (stale()) return;
+  }
+
   stt.activeNoteId = noteId;
   stt.starting = false;          // engine is listening: solid "on" state now
   stt.mode = listener === 'mic' ? 'dictation' : 'call';
   stt.listener = listener;
-  const recordDir = sttPrepareRecording(noteId);
+  const recording = sttPrepareRecording(noteId);
   sttWrite({
     type: 'start',
     language: language || 'auto',
@@ -3566,16 +3832,40 @@ async function sttStart(noteId, language, listener = 'both', keepActive = false)
     mode: stt.mode,
     // call mode captures only what the listener mode asks for
     channels: listener === 'mic' ? ['mic'] : listener === 'sys' ? ['sys'] : ['mic', 'sys'],
-    // separate WAV per channel (mic.wav = PU, speaker.wav = SU) + transcript
-    record_dir: recordDir || undefined,
+    // One note-named WAV beside the note (PU + SU mixed when both are active).
+    record_path: recording ? recording.audioFile : undefined,
   });
   sttBroadcastState();
 }
 
+function sttFinishDrain() {
+  stt.drainingNoteId = null;
+  const ws = stt.drainWaiters || [];
+  stt.drainWaiters = [];
+  for (const r of ws) { try { r(); } catch (err) { /* ignore */ } }
+}
+
 function sttStop() {
   stt.seq += 1;                 // cancel any start still waiting on the probe
-  sttWrite({ type: 'stop' });   // engine flushes the last utterance, replies "stopped"
-  sttFinalizeRecording();
+  const rec = stt.sessionRecord;
+  const oldNote = stt.activeNoteId || (rec && rec.noteId) || null;
+  const running = !!(stt.proc && stt.proc.exitCode === null);
+  sttWrite({ type: 'stop' });   // engine flushes last utterance, closes WAV, drains, replies "stopped"
+  if (oldNote && running) stt.drainingNoteId = oldNote;
+  if (rec) {
+    if (!running) {
+      sttFinalizeRecording();
+      sttFinishDrain();
+    } else {
+      // The engine emits recording_done as soon as the WAV closes (player
+      // ready) and stopped after the worker drain (transcript final). This
+      // long fallback only covers a truly hung engine.
+      setTimeout(() => {
+        if (stt.sessionRecord && stt.sessionRecord.noteId === rec.noteId) sttFinalizeRecording();
+        if (stt.drainingNoteId) sttFinishDrain();
+      }, 65000);
+    }
+  }
   stt.activeNoteId = null;
   stt.starting = false;
   sttBroadcastState();
@@ -3597,11 +3887,12 @@ ipcMain.handle('stt:status', () => ({
   engineUp: !!(stt.proc && stt.proc.exitCode === null),
   pythonFound: stt.pythonProbed ? !!stt.pythonCmd : null,
   model: sttModelChoice(),
-  recording: !!(stt.sessionRecord && stt.sessionRecord.dir),
+  recording: !!(stt.sessionRecord && stt.sessionRecord.audioFile),
 }));
 
 ipcMain.handle('stt:install:status', () => sttInstallStatus());
 ipcMain.handle('stt:install', () => sttInstall());
+ipcMain.handle('stt:models', () => STT_MODELS);
 
 // ---- speaker registry (names, colours, the one definable user) ------------
 
@@ -3635,10 +3926,15 @@ ipcMain.handle('stt:settings:get', () => sttSettings);
 
 ipcMain.on('stt:settings:set', (_event, patch) => {
   if (!patch || typeof patch !== 'object') return;
+  const prevModel = sttModelChoice();
   sttSettings = sanitizeSttSettings({ ...sttSettings, ...patch });
   saveSoon();
+  if (sttModelChoice() !== prevModel) sttWarmEngine();
   if (bar && !bar.isDestroyed()) bar.webContents.send('stt:settings-changed', sttSettings);
   if (aiWin && !aiWin.isDestroyed()) aiWin.webContents.send('stt:settings-changed', sttSettings);
+  for (const win of noteWins.values()) {
+    if (!win.isDestroyed()) win.webContents.send('stt:settings-changed', sttSettings);
+  }
 });
 
 ipcMain.on('app:open-dict', () => {
@@ -3724,6 +4020,45 @@ const senderNote = (event) => {
 ipcMain.handle('note:init', (event) => {
   const { data } = senderNote(event);
   return { data, palette: PALETTE };
+});
+
+ipcMain.handle('note:audio:info', (event) => {
+  const { id, data } = senderNote(event);
+  if (!id || !data) return { exists: false };
+  const dir = noteLiveDir(data);
+  let file = null;
+  try {
+    if (data.audioFile && fs.existsSync(data.audioFile)) file = data.audioFile;
+    if (!file && fs.existsSync(dir)) {
+      const named = path.join(dir, `${safeFileName(titleFor(data))}.wav`);
+      if (fs.existsSync(named)) file = named;
+    }
+    if (!file && fs.existsSync(dir)) {
+      const wavs = fs.readdirSync(dir)
+        .filter((n) => /\.wav$/i.test(n))
+        .map((n) => {
+          const p = path.join(dir, n);
+          let mt = 0;
+          try { mt = fs.statSync(p).mtimeMs; } catch (err) { /* ignore */ }
+          return { p, mt };
+        })
+        .sort((a, b) => b.mt - a.mt);
+      if (wavs.length) file = wavs[0].p;
+    }
+    if (!file) return { exists: false };
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size < 44) return { exists: false };
+    return {
+      exists: true,
+      path: file,
+      name: path.basename(file),
+      url: pathToFileURL(file).href,
+      size: st.size,
+      mtime: st.mtimeMs,
+    };
+  } catch (err) {
+    return { exists: false };
+  }
 });
 
 ipcMain.on('note:patch', (event, patch) => {
@@ -3852,6 +4187,47 @@ ipcMain.on('app:open-ai', () => aiWindow());
 ipcMain.on('app:toggle-ai', () => toggleAiWindow());
 ipcMain.on('app:collapse-bar', (_event, on) => setBarCollapsed(!!on));
 
+// The collapsed pill is a real <button> (so it can expand on click). Electron's
+// drag region swallows clicks on buttons, so it streams screen-space pointer
+// deltas here and the window moves natively — drag works AND click expands.
+let barDrag = null;
+ipcMain.on('bar:drag-start', (event, pt) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed() || (bar && win.id !== bar.id)) return;
+  barDrag = {
+    win,
+    sx: Number(pt && pt.x) || 0,
+    sy: Number(pt && pt.y) || 0,
+    bounds: win.getBounds(),
+    moved: false,
+  };
+});
+ipcMain.on('bar:drag-move', (event, pt) => {
+  if (!barDrag || event.sender !== barDrag.win.webContents) return;
+  const dx = Math.round((Number(pt && pt.x) || 0) - barDrag.sx);
+  const dy = Math.round((Number(pt && pt.y) || 0) - barDrag.sy);
+  if (Math.abs(dx) + Math.abs(dy) > 2) barDrag.moved = true;
+  if (!barDrag.moved) return;
+  const b = barDrag.bounds;
+  const area = screen.getDisplayMatching({
+    x: b.x + dx, y: b.y + dy, width: b.width, height: b.height,
+  }).workArea;
+  const x = Math.min(Math.max(b.x + dx, area.x), area.x + area.width - b.width);
+  const y = Math.min(Math.max(b.y + dy, area.y), area.y + area.height - b.height);
+  barDrag.win.setBounds({ x, y, width: b.width, height: b.height });
+});
+ipcMain.on('bar:drag-end', (event) => {
+  if (!barDrag || event.sender !== barDrag.win.webContents) return;
+  const moved = barDrag.moved;
+  const win = barDrag.win;
+  barDrag = null;
+  if (win && !win.isDestroyed()) {
+    if (!barCollapsed) barBounds = win.getBounds();
+    saveSoon();
+  }
+  return moved;
+});
+
 // ---- history --------------------------------------------------------------
 
 ipcMain.handle('history:list', () => historyPayload());
@@ -3892,6 +4268,8 @@ ipcMain.on('history:restore', (_event, key) => {
 });
 
 ipcMain.on('history:pin', (_event, { key, pin } = {}) => setHistoryPin(key, pin));
+ipcMain.on('history:recycle:set', (_event, payload) => setRecycleDays(payload && payload.days));
+ipcMain.handle('history:recycle:get', () => ({ days: recycleDays }));
 ipcMain.on('history:move', (_event, { key, dir } = {}) => moveHistoryEntry(key, Number(dir) || 0));
 
 ipcMain.on('history:forget', (_event, key) => {
@@ -3900,6 +4278,7 @@ ipcMain.on('history:forget', (_event, key) => {
   // Default note and pinned entries are protected; unpin before deleting.
   if (isHomeEntry(victim) || isHistPinned(victim)) return;
   archive = archive.filter((e) => e.key !== key);
+  removeHistoryFile(victim);
   if (isHomeEntry(victim)) homeRemoved = true;
   saveSoon();
   pushHistory();
@@ -3924,12 +4303,12 @@ ipcMain.on('history:clear', async (event) => {
     cancelId: 1,
     title: 'Clear history',
     message: `Permanently delete ${victims.length} note(s) in history?`,
-    detail: 'Pinned notes and the default note are kept. Copies already written to '
-      + 'the Notes/history folder are left on disk, so nothing you can see in that '
-      + 'folder is deleted from here.',
+    detail: 'Pinned notes and the default note are kept. Their readable copies in '
+      + 'the Notes/history folder are deleted too.',
   });
   if (response !== 0) return;
   archive = archive.filter((e) => !victims.includes(e));
+  victims.forEach(removeHistoryFile);
   normalizeHistory();
   saveSoon();
   pushHistory();
@@ -4206,6 +4585,10 @@ if (!app.requestSingleInstanceLock()) {
     const store = loadStore();
     clickThrough = false; // always start interactive; the saved flag is informational
     archive = Array.isArray(store.archive) ? store.archive : [];
+    {
+      const rd = Number(store.recycleDays);
+      recycleDays = Number.isFinite(rd) ? Math.min(3650, Math.max(0, Math.trunc(rd))) : 30;
+    }
     homeRemoved = !!store.homeRemoved;
     normalizeHistory();
     aiPrompts = Array.isArray(store.aiPrompts) ? store.aiPrompts : [];
@@ -4237,7 +4620,9 @@ if (!app.requestSingleInstanceLock()) {
     // pinned note back on top. One second is slow enough to cost nothing and
     // fast enough that a window never visibly sits behind.
     const topWatchdog = setInterval(enforceTop, KEEP_ON_TOP_MS);
-    app.on('will-quit', () => clearInterval(topWatchdog));
+    const recycleWatchdog = setInterval(() => pruneRecycleBin(), 60 * 60 * 1000);
+    app.on('will-quit', () => { clearInterval(topWatchdog); clearInterval(recycleWatchdog); });
+    pruneRecycleBin();
 
     // The default note is permanent and always comes back: one fixed id, its
     // saved size/position/content, no duplicate on the next launch.
@@ -4259,6 +4644,10 @@ if (!app.requestSingleInstanceLock()) {
     createNote(home || { id: HOME_NOTE_ID, text: WELCOME_TEXT });
     others.forEach((n) => createNote(n));
     syncHomeHistory();
+
+    // Preload the speech engine + model after the windows settle so the first
+    // Rec press is instant (skipped silently when dictation isn't installed).
+    setTimeout(() => { sttWarmEngine(); }, 250);
 
     if (store.clickThrough) setClickThrough(true);
 

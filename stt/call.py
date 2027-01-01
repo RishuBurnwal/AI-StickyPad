@@ -30,7 +30,7 @@ from engine import (
 )
 from utils.grammar_fix import fix_text
 from utils.preprocessing import SileroVAD, denoise, fit_vad_frames
-from utils.recording import WavRecorder
+from utils.recording import ChannelRecorderAdapter, MixWavRecorder, WavRecorder
 from utils.streaming import ChunkStream, join_delta, merge_overlap
 
 CALL_PARTIAL_EVERY_S = 0.35   # two channels share one CPU: slower partial cadence
@@ -236,13 +236,16 @@ class CallSession:
 
     def __init__(self, emit, language: str = "hi", model: str = DEFAULT_MODEL,
                  channels: list[str] | None = None, transcriber=None,
-                 record_dir: str | None = None) -> None:
+                 record_dir: str | None = None,
+                 note_audio_path: str | None = None) -> None:
         self.emit = emit
         self.language = language
         self.jobs: queue.Queue = queue.Queue()
         self.refine_jobs: queue.Queue = queue.Queue()
         self.transcriber = transcriber or Transcriber(model)
         self.record_dir = record_dir
+        self.note_audio_path = note_audio_path
+        self._note_mix = None
         self.active = channels or ["mic", "sys"]
         self.mic_ch = Channel("mic", self.jobs, emit, language, self.refine_jobs)
         self.sys_ch = Channel("sys", self.jobs, emit, language, self.refine_jobs)
@@ -256,6 +259,20 @@ class CallSession:
         from engine import MicStream
 
         self.transcriber.load()
+        if self.note_audio_path:
+            # One note-named WAV with whichever channels are active (both sides
+            # mixed when listener=both). Saved beside the note, not in a temp dir.
+            try:
+                mix = MixWavRecorder(self.note_audio_path)
+                self._note_mix = mix
+                if "mic" in self.active:
+                    self.mic_ch.recorder = ChannelRecorderAdapter(mix, "mic")
+                if "sys" in self.active:
+                    self.sys_ch.recorder = ChannelRecorderAdapter(mix, "sys")
+                self.emit({"type": "status",
+                           "message": f"recording -> {self.note_audio_path}"})
+            except Exception as err:
+                log("note audio recording open failed:", err)
         if self.record_dir:
             # Separate files per channel: the two voices never share samples.
             try:
@@ -338,7 +355,13 @@ class CallSession:
                 break
             try:
                 _, ch, state, audio, lang = job
-                raw = self.transcriber.transcribe(denoise(audio), lang, live=False)
+                # Quality pass waits for a quiet moment so live chunks keep priority.
+                while (not self._closed and
+                       (self.mic_ch.speaking or self.sys_ch.speaking or not self.jobs.empty())):
+                    time.sleep(0.12)
+                if self._closed:
+                    continue
+                raw = self.transcriber.transcribe(denoise(audio), lang, live=False, beam=2)
                 text = suppress_echo_text(fix_text(raw, lang), lang)
                 final = state["prev_text"]
                 if self._closed:
@@ -367,9 +390,19 @@ class CallSession:
             self.loopback.stop()
             self.loopback = None
         for ch in (self.mic_ch, self.sys_ch):
-            if ch.recorder is not None:
+            if ch.recorder is not None and not isinstance(ch.recorder, ChannelRecorderAdapter):
                 ch.recorder.close()
                 ch.recorder = None
+        if self._note_mix is not None:
+            mix = self._note_mix
+            self._note_mix = None
+            mix.close()
+            # The WAV is complete now; tell the host before the slow worker
+            # drain so playback becomes available immediately after Stop.
+            try:
+                self.emit({"type": "recording_done", "path": str(mix.path)})
+            except Exception:
+                pass
         self._closed = True
         self.jobs.put(None)
         self.refine_jobs.put(None)

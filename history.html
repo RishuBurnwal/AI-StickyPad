@@ -66,6 +66,45 @@
     padding: 2px 4px 8px;
   }
 
+  #recycle {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    background: #1e2126;
+    border-bottom: 1px solid #2c3037;
+    font-size: 11px;
+    color: #b6bcc6;
+  }
+  #recycle .rlabel { font-weight: 700; color: #f2c14e; }
+  #recycle input {
+    width: 58px;
+    height: 24px;
+    padding: 0 5px;
+    border: 1px solid #3a3f47;
+    border-radius: 6px;
+    background: #14161a;
+    color: #fff;
+    font-family: inherit;
+    font-size: 11px;
+    text-align: center;
+  }
+  #recycle button {
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid #3b7ae4;
+    border-radius: 6px;
+    background: #2b6ee0;
+    color: #fff;
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  #recycle button:hover { background: #3b7ae4; }
+  #recycle-msg { flex-basis: 100%; font-size: 10px; color: #7b828c; }
+
   .item {
     display: flex;
     gap: 9px;
@@ -163,15 +202,45 @@
     <button id="clear" title="Delete history notes — pinned notes and the default note are kept">Clear all</button>
     <button class="close" id="close" title="Close (Esc)" aria-label="Close history"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
+  <div id="recycle">
+    <span class="rlabel">♻ Recycle bin</span>
+    <span>auto-delete deleted notes after</span>
+    <input id="recycle-days" type="number" min="0" max="3650" step="1" value="30" title="Days before unpinned deleted notes are permanently removed (0 = never)" />
+    <span>days</span>
+    <button id="recycle-save" title="Save recycle-bin frequency">Set</button>
+    <span id="recycle-msg">0 = never · pinned and default notes are kept</span>
+  </div>
   <main id="list"></main>
 
 <script>
 (async () => {
   const list = document.getElementById('list');
   const count = document.getElementById('count');
+  let recycleDays = 30;
 
   document.getElementById('close').onclick = () => window.api.send('history:close');
   document.getElementById('clear').onclick = () => window.api.send('history:clear');
+
+  const recycleInput = document.getElementById('recycle-days');
+  const recycleMsg = document.getElementById('recycle-msg');
+  function showRecycleMsg() {
+    const n = Number(recycleDays);
+    recycleInput.value = String(Number.isFinite(n) ? n : 30);
+    recycleMsg.textContent = n > 0
+      ? `Auto-deleting unpinned deleted notes after ${n} day${n === 1 ? '' : 's'} · 0 = never`
+      : 'Auto-delete off (0) · deleted notes stay until you remove them';
+  }
+  document.getElementById('recycle-save').onclick = () => {
+    const raw = Number(recycleInput.value);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 3650) {
+      recycleMsg.textContent = 'Enter a number of days between 0 (never) and 3650.';
+      return;
+    }
+    window.api.send('history:recycle:set', { days: Math.trunc(raw) });
+  };
+  recycleInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('recycle-save').click();
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') window.api.send('history:close');
   });
@@ -233,7 +302,16 @@
       const meta = document.createElement('div');
       meta.className = 'meta';
       const whenTxt = e.live ? 'default note · open' : (e.deletedAt ? `cut ${when(e.deletedAt)}` : 'default note');
-      meta.textContent = whenTxt + (images ? ` · ${images} picture${images > 1 ? 's' : ''}` : '');
+      let autoTxt = '';
+      if (!isHome && !pinned && e.deletedAt) {
+        if (recycleDays > 0) {
+          const left = Math.ceil((Number(e.deletedAt) + recycleDays * 86400000 - Date.now()) / 86400000);
+          autoTxt = ` · auto-delete in ${Math.max(0, left)}d`;
+        } else {
+          autoTxt = ' · kept until removed';
+        }
+      }
+      meta.textContent = whenTxt + autoTxt + (images ? ` · ${images} picture${images > 1 ? 's' : ''}` : '');
 
       const name = document.createElement('div');
       name.className = 'name';
@@ -309,6 +387,18 @@
     });
   }
 
+  try {
+    const r = await window.api.invoke('history:recycle:get');
+    if (r && Number.isFinite(Number(r.days))) recycleDays = Number(r.days);
+  } catch (e) { /* keep default */ }
+  showRecycleMsg();
+  window.api.on('history:recycle-changed', (r) => {
+    if (r && Number.isFinite(Number(r.days))) {
+      recycleDays = Number(r.days);
+      showRecycleMsg();
+      window.api.invoke('history:list').then(render).catch(() => {});
+    }
+  });
   render(await window.api.invoke('history:list'));
   window.api.on('history:changed', render);
 })();
